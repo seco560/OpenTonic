@@ -723,6 +723,15 @@ static void wr_le(uint8_t *b, uint32_t v, int n) {
 static int dsg_width(uint8_t type) { return type <= 2 ? 1 : type <= 4 ? 2 : type == 12 ? 12 : 4; }
 int tc_ai_dsg_width(uint8_t type) { return dsg_width(type); }
 
+void tc_ai_dsg_restart(const tc_ai_dsg_def *d, uint8_t *dsg) {
+    uint16_t k;
+    if (!d->vars || !d->initial || !dsg) return;
+    for (k = 0; k < d->count; k++) {
+        uint32_t at = d->vars[k].offset, w = (uint32_t)dsg_width(d->vars[k].type);
+        if (at + w <= d->size && !(d->vars[k].save & TC_AI_DSG_KEPT)) memcpy(dsg + at, d->initial + at, w);
+    }
+}
+
 /* Element k of array dsgvar i (type 17: u32 element type, u32 count, count x u32; Operator_Array, OP 26): a perso
  * (element type 10) as an id, as dsg_get's type 10; a float (7); else the word. Out of range: no perso / 0. */
 static value dsg_array_get(const tc_ai_perso *p, int32_t perso, uint32_t i, int32_t k) {
@@ -1611,6 +1620,8 @@ static bool condition(run *r, uint32_t i) {
         uint16_t m = (uint16_t)as_int(arg(r, i, 0));
         return (g->powers & m) == m;
     }
+    case 91: return p->active && !p->frozen && !p->dead; /* Cond_IsActivable (COND_91_004992a0 -> GAM_00423d20): in the
+                                                         * world, not removed (the removal guard's prop is out: port) */
     case 63: { /* GameState63 = GAM_004290a0 (DAT_004ec748): true but while a cover runs (tc_ai_globals.cover_pending).
                 * Until 2026-11-16 the port read "a cover has just finished": Ed forced straight into B99 (Transit's XYZ
                 * at the rings' end, its training restart) waited for good and the spy talked again and again */
@@ -1788,6 +1799,7 @@ static value function(run *r, uint32_t i) {
         value v = v_int(-1);
         v.type = V_PERSO;
         if (q && q->standing_on > 0) v.i = q->standing_on == p->self_id ? 0 : q->standing_on;
+        else if (q && q->parent > 0) v.i = q->parent == p->self_id ? 0 : q->parent;
         return v;
     }
     case 93: { /* FUNC_93Etc_0049b740 case 0x5d: a save value (GAM_004195f0: -1 out of range) */
@@ -2023,6 +2035,16 @@ static tc_ai_perso *target(run *r, value who) {
     return who.i == 0 ? r->p : live(r->p, who.i);
 }
 
+/* SPO_SetParent_00483430: `child` hangs under `parent` from where it is (the exe remakes its local matrix from the world
+ * one). Asked again every tick for the parent it has (sud0's HEG_Shield, carota's IVP_plate_forme1 on the spring), it
+ * goes on following from the last place: the exe's walk moves the tree under the parent as it moves that. */
+static void set_parent(tc_ai_perso *child, const tc_ai_perso *parent) {
+    if (child == parent || child->main_actor == 0 || child->parent == parent->self_id) return;
+    child->parent = parent->self_id;
+    child->parent_at = parent->position;
+    child->parent_heading = parent->heading;
+}
+
 /* PROC 257 RemovePerso (PROC_4Etc_00488580 case 0x101 -> GAM_Objinit_00419b60): q out of the world (inactive);
  * re-initialised when std game +0x20 is 1 (GAM_Objinit_00419a80), else dead; its own AI stops at once. */
 static uint32_t remove_perso(run *r, tc_ai_perso *q) {
@@ -2165,12 +2187,16 @@ static uint32_t procedure(run *r, uint32_t i) {
         p->change_camera_place = b == TC_AI_NONE ? -1 : (int32_t)b;
         return 0;
     }
-    case 8: /* (perso, position, perso, position, x): both persos placed at the frame's end (engine state 0x1B:
-             * GAM_Initeng_0040ea30 -> AI_00488010 each), then the reveal (GAM_00410ca0 -> GAM_00429010; the port's host
-             * reveals after the main actor's placement). The fifth argument is evaluated and unused */
+    case 8: { /* (perso, position, perso, position, x): the change of sub-map (GAM_Basic_00410630: engine state 0x1B). At
+               * the frame's end GAM_Initeng_0040ec50 / 0040ea30 start the level again (docs/ENGINE.md "Restarts"), place
+               * both persos (AI_00488010 each), then save and reveal (GAM_00429010; the port's host reveals after the main
+               * actor's placement). The fifth argument is evaluated and unused */
+        tc_ai_globals *g = p->globals ? p->globals : &p->own_globals;
         place_perso(r, arg(r, i, 0), argv3(r, i, 1));
         place_perso(r, arg(r, i, 2), argv3(r, i, 3));
+        g->map_change = true;
         return 0;
+    }
     case 34: /* the speeds (+0x38.., +0x25C..), not the proposal */
         p->motion.stop = true;
         if (p != r->p) p->motion.stop_by_other = true;
@@ -2619,12 +2645,13 @@ static uint32_t procedure(run *r, uint32_t i) {
         return 0;
     }
     case 0: p->restart_requested = true; return 0; /* GameAction0: the host restarts (tc_ed_ai) */
+    case 1: { tc_ai_globals *g = p->globals ? p->globals : &p->own_globals; g->pick_checkpoint = true; return 0; } /* GAM_00423e80 */
     case 104: { tc_ai_globals *g = p->globals ? p->globals : &p->own_globals; g->speech_stop = true; return 0; }
-    case 118: { tc_ai_globals *g = p->globals ? p->globals : &p->own_globals; g->save_serial++; return 0; } /* SaveGame: the host saves */
+    case 118: { tc_ai_globals *g = p->globals ? p->globals : &p->own_globals; g->save_serial++; g->pick_checkpoint = true; return 0; } /* SaveGame: the host saves; GAM_00421720 picks the markers first */
     case 15: { /* PROC_12Etc_00488340 case 0xF (list): the list emptied, then the persos among this one's children, down
                 * the hierarchy, to its capacity. The exe's children are the SuperObjects parented to it, which a perso
                 * becomes by standing on it (docs/ENGINE.md "Moving collision, read"); port: the persos that ride it
-                * (standing_on), then those riding them */
+                * (standing_on) or hang under it (PROC 12), then those riding them */
         int32_t k = list_arg(r, i, 0);
         tc_ai_list *l = k >= 0 ? perso_list(p, (uint32_t)k) : NULL;
         tc_ai_perso *o;
@@ -2634,7 +2661,8 @@ static uint32_t procedure(run *r, uint32_t i) {
         l->count = 0;
         while (p->each && parent != 0) {
             for (j = 0; l->count < TC_AI_LIST_CAP && (o = p->each(p->find_user, j)) != NULL; j++)
-                if (o != p && o->standing_on == parent && o->self_id != 0) l->ids[l->count++] = o->self_id;
+                if (o != p && (o->standing_on == parent || o->parent == parent) && o->self_id != 0)
+                    l->ids[l->count++] = o->self_id;
             parent = from < l->count ? l->ids[from++] : 0;
         }
         list_store(p, (uint32_t)k, l);
@@ -2646,7 +2674,13 @@ static uint32_t procedure(run *r, uint32_t i) {
         g->cover_pending = false;
         return 0;
     }
+    case 12: case 13: { /* PROC_12Etc_00488340 cases 0xC / 0xD (perso): this one under that perso / that one under it */
+        tc_ai_perso *q = target(r, arg(r, i, 0));
+        if (q) set_parent(c == 12 ? p : q, c == 12 ? q : p);
+        return 0;
+    }
     case 16: /* PROC_12Etc_00488340 -> GAM_00428ea0: off its carrier */
+        p->parent = 0;
         p->motion.detach = true;
         if (p != r->p) p->motion.detach_by_other = true;
         return 0;

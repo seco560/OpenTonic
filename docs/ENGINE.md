@@ -122,8 +122,12 @@ the hook for it.
   at their frame-0 pose. Ed's sweeps meet them by the exe's rules and tests (below); `FUNC 54` and riding work.
 - **The cast's mechanics** (tc_cast_mec.c, .ttlv CMCS, CMEC before 2026-11-19): card types 6 (MoveLift), 7 (pushed and floating things), the
   walkers 0 / 4 / 12 (below, "Walkers") and the projectiles 10 ("Perso motion"); since 2026-11-13 also 1 2 5 8 11
-  through the shared step (tc_mec_perso.c, above). Type 9 still only turns in place (**port**); 3 is the camera,
-  outside the cast.
+  through the shared step (tc_mec_perso.c, above). Type 9, rolling stones, since
+  2026-12-10 ("Rolling stones" below); 3 is the camera, outside the cast. **Only a perso with dynamics has mechanics**
+  (Perso +8 and its first pointer: `GAM_MecFrame_0042b2b0`; AI_00492010 / AI_00491f80 don't place one without either):
+  most fixtures have none (doors, hives, targets, fires, the bonuses, carota's springs) though other persos of their
+  family do, so their states hold cards that mean nothing to them. CAST flags2 bit 4 (cast.py `_has_dynamics`,
+  TC_CAST2_DYNAMICS), since 2026-12-10; before, the port moved and placed them by their family's cards.
 - **Activity (read, ported):** a perso's AI runs only while the main actor is within its activation radius (std game
   +0x2C squared, -1 always: `GAM_PersoFrame_0042b520` compares it with DAT_008bc744, the squared distance
   `GAM_0042a680` sets), and only in an awake sector (the marks above). Its **mechanics run whatever the radius**
@@ -302,7 +306,10 @@ in the cast.
   - Type 7 mode 0x17 (orbit) is not ported.
   - The type 7 sweep body is the collide set's single sphere only (the crate). Its contacts push it out 0.01 each
     and nothing pulls it down (gravity factor 0), so it creeps up a little where the floor is uneven: the exe's own
-    algorithm, kept.
+    algorithm, kept. Since 2026-12-11 it is swept from where it is (`tc_mec_sphere_move`), without the push out of
+    overlaps the port gives bodies that change size with their state, which the exe doesn't have: north's flying coin
+    (ARG_Piece01, radius 4), docked against the rock, was thrown 2.4 units in one frame by it as it left. No other retail
+    perso moved differently (every level's cast listed at 5 and 20 s, before and after).
   - **Special Edition** data: its collide-set and std-game bytes past +0x2A are not read, so every SE perso obstacle is
     met by all (priority 0, floor_ok, carries), and the borrowed retail Ed keeps retail Ed's collide set (127, meets).
   - The static world's raycasts (camera, footsteps lookup, FUNC 162, tc_player) no longer see perso geometry.
@@ -361,8 +368,10 @@ guards' patrols, Suzy, the mummies, the haricot).
 - **Type 12** (`DNM_IntegrateType12_004a9d20`, **read**): it collides only while its report has no ground, and its forces
   (`FUN_004c3e50`) cancel gravity and the old velocity on a grippy ground: a grounded type 12 perso goes where its
   requests take it, at its height, through walls. **A perf shortcut of the original** (NPCs walking without collision
-  tests). Port: `glide_step` (no collision at all: the snapshot's report is not exported, so it starts grounded), also
-  the stand-in for a type 0 / 4 state without a body. Suzy and the skating fridge guards (cock01) are type 12.
+  tests). Port: `glide_step`: it falls with collision until it has ground, then goes by its requests with none. Until
+  2026-12-10 it started grounded and never fell, so cock01's skaters, which are placed 0.84 above the ice, hung there out
+  of reach of their waypoints and stood still. `drift_step` (no collision at all) stays the stand-in for a walker's state
+  without a body. Suzy and the skating fridge guards (cock01) are type 12.
 - Measured (a scratch probe: Ed put 4 away from each walker, 4 s): north's guard walks 9, sud0's boxing mushrooms 4-11,
   pyramide's dentures chase (53 in 4 s), cock01's skaters skate 30-54, Totalski's stalactite traps fall and shatter.
   Not yet seen in the app.
@@ -915,17 +924,20 @@ the Special Edition exe's exports (tools/exe/se_ai_map.tsv: what ai.load_names s
   `GAM_00414980`, `GAM_004142b0`; drawn as particles and quads by `GAM_00414170` / `GAM_00414330`); PROC 126-128
   (perso lights), FUNC 111 `Func_ColorRGB` (carota's lightning, north's torches).
 - **Open, read as far as here:**
-  - PROC 12-14 `SetParent` family (case 0xC: Me under the perso; 0xD: the perso under Me; 0xE: Me under the perso's
-    channel n): carota's IVP_plate_forme1, sud0's HEG_Shield and boss mushroom, marmite's crates. Needs the port's
-    riding (tc_mec_walk.carrier) to take a parent set by a script.
-  - PROC 23 (`GAM_00424320`: std game +0x26 := n; the carried-velocity rule reads +0x26 == 3): sud0's HEG_BossMushPf.
+  - PROC 12 / 13 `SetParent`: **ported 2026-12-10** ("Hanging a perso under another" below). PROC 14: no retail user.
+  - PROC 23 (`GAM_00424320`: std game +0x26 := n): how a moving perso is collided with: not 0, others meet it at last
+    frame's matrix too (`GAM_00428010` keeps it at +0x38, `FUN_0043c9e0`); 3 also changes how a rider leaves it. Only sud0's
+    HEG_BossMushPf: 0 while it is put back, then 2. The port places a perso without sweeping anyone, so nothing to do.
   - PROC 37 `Proc_ResetOrientation(x)` (case 0x25 -> `GAM_cineinfo_00426af0`: the perso's cine info +0x30 := x; its
     reader not traced): the skier, 1.3 and 0.01.
-  - FUNC 133-136 (`0x49c220`, the World persos, once each): FUNC 133 a save value's low byte, the one World's
+  - COND 91 `Cond_IsActivable` (active, not removed): **ported 2026-12-10** (`GAM_00423d20`: std game +0x18, the active flag, and not +0x17, removed; asleep by distance
+    still counts). pyramide's mummy hall waits by it until the mummy (Gun_MomieEntree) has gone; read as false, Ed was
+    let go at once. She wakes within 36 of Ed: a test that puts him beside the hall's supervisor, 60 from her, holds him
+    for good (forcecheck's `approaches`).
+  - FUNC 133-136 (`0x49c220`, the World persos, once each; what they store is read by no retail script): FUNC 133 a save value's low byte, the one World's
     std game +0x34's material index picks (`FUN_0043bc00`: 0xFF none); 136 the sum of save values 7, 9 .. 25.
   - PROC 206 `Proc_SetDisplayFixFlag` (the hint scenes' speakers, the outro, the game over), PROC 209 (game over,
-    outro), PROC 115 `Proc_PlayerSaveRotationSector`, PROC 157 `Procedure_Camera_Reset`, COND 91 `Cond_IsActivable`,
-    FUNC 56 / 70 / 87 (camera: the main camera, its speed, its target point), PROC 165 / 173 / 182 / 184 / 192 / 199
+    outro), PROC 115 `Proc_PlayerSaveRotationSector`, PROC 157 `Procedure_Camera_Reset`, FUNC 56 / 70 / 87 (camera: the main camera, its speed, its target point), PROC 165 / 173 / 182 / 184 / 192 / 199
     (the camera is the port's own).
 - Stubs that stay (tc_ai.c's "no-ops for now"): PROC 25 / 26 (the SuperObject's display flag 0x10000, +0x198 /
   +0x2C; its reader not traced), 32 / 33, 80, 105-108 (channel overrides), 278 / 279.
@@ -1465,16 +1477,63 @@ level change. The player's save holds Ed's dsgvars with flag 0x200 only.
   the host (tc_ed_ai.c), so B22 picks the arrival itself (dsg40 2 with SaveValue(4) < 6: heg_positionedskymap, else
   heg_positionedtotalski; the stand-in always took the latter). Checked headless by forcing B22 (both places), not by a
   whole run. skymap's arch keeps its stand-in (not checked); his plain ChangeLevel calls other than 'death' stay unhandled.
-- **A restart (GameAction0). Port, the exe's map re-initialisation is not read in full:** every undrawn perso that
-  started active starts again (was: only those that were out), keeping its level-saved values; on the ski levels the fix
-  Ed's player-saved dsgvars go back to the level's start (Totalski's save point is at the start gate). **Open:** whether
-  the original keeps the best time (dsg149) across a retry: here it goes back too.
+- **A restart (GameAction0):** read in full on 2026-12-10, "Restarts" below. **Port, on the ski levels only:** the fix
+  Ed's player-saved dsgvars go back to the level's start (the exe keeps them: init word 0; so the original keeps the best
+  time, dsg149, across a retry, and what puts the stage, dsg148, back there is **open**).
 - **HUD.** Nothing is drawn behind a covered screen or the loading screen; the elements slide in with the reveal. The
   bee counter shows with power 8 (**port rule**; power 8 is what Ed's B86 / B87 test before Action takes the blowgun
   out). The exe's `GAM_0041a720` has no power test: it leaves the counter out at -1, shows it for 5 s when the count
   changes, or always under display options 2 / 3 (`GAM_00411c50`: masks 0x42, 0x43, 0x5b, 0xdf; fix default 0x1b).
   **Open (the user: the original hides it until Doc gives the peashooter; Transit has the tutorial):** the real gate.
   Seen so far: sud0's Doc sets save value 0 to 255 and back to his dsg4 around the training.
+
+## Restarts (2026-12-10; **read** unless marked)
+What puts a level back after a death, and on a change of sub-map. Until 2026-12-10 the port left the level as the death
+found it, with a few persos started again: north's platform, gone for good once it had faded, and cock01's puzzles.
+- **Two engine states.** GameAction0 (PROC 0, `0x419e50`) sets state 9; PROC 11 (`0x419e80`) and 30 (`0x419ec0`) do too,
+  no retail level uses them. PROC 8, the change of sub-map (`AI_00488010`'s caller, `0x410630`), sets 0x1B. Both run
+  `GAM_Initeng_0040ec50` (the always-objects back to their pool, every perso to the inactive world), then
+  `GAM_Initeng_0040ea30`: every registered value with flag 0x20 put back (`SAI_004812b0`: the persos' starting matrices and
+  hit points), every perso of the dynamic world initialised with reason 4 (`GAM_Objinit_00419f00` -> `00419f20`), the
+  sectors the scripts moved back at their origin (`0042a0b0`, `0042a410`), the cinematic camera's state cleared. State
+  0x1B keeps the main character's hit points, puts him and the camera where PROC 8 said, then saves ("Auto save submap").
+- **Which persos start again** (std game +0x20, CAST `init_type`): 0-2 always; 3 and 4 only if not removed (+0x17); 1 also
+  starts again, inactive, at its RemovePerso; 4's taken / active flags go into the level's own file, so it stays out on
+  later visits. ActivatePerso is refused on a removed perso.
+- **Their dsgvars** (`AI_004875a0(mind, why)`): a variable goes back where `why <= init word` (the info's 4th word). With
+  why = 4, words 0 and 1 are kept: the level-saved ones, and Ed's 133-151. Lists are emptied. The normal and reflex
+  behaviours go back to their initial ones.
+- **Where Ed starts: the level's markers** (std game +0x24: 1 Ed's spot, 2 the camera's). `GAM_00423e80` takes the nearest
+  of each kind in Ed's sector, then, if either is missing, also in the sectors on that sector's activity list (+0x64), and
+  replaces the checkpoint only when **both** are found. It runs at every player save (PROC 118, arriving in a level, after
+  a change of sub-map), at PROC 1 and at PROC 11, not at PROC 0. North has 9 pairs (ESH_EdPos_n / ESH_CamPos_n), cock01 8,
+  and sud0, Land, LeCanyon, Transit, carota, cavedoc, marmite, pyramide, BigBoss some.
+- **Port:** tc_cast_restart, tc_ed_ai_restart (tc_main.c `end_frame`: at the tick's end, as the engine's states run after
+  the persos), .ttai's kept flag (TC_AI_DSG_KEPT), CAST `init_type`, the SPOT chunk, tc_cast_pick_checkpoint. A level
+  without markers (the Special Edition's, imported ones) keeps the old rule: where Ed stood at the save. An arrival by
+  place is the first checkpoint. The removal guard's props come back as themselves.
+- **Checked headless:** tests/scenarios/north_restart.probe. Not seen in the app.
+
+## Rolling stones: card type 9 (2026-12-10; **read** unless marked)
+`DNM_IntegrateType9_004ad386`, its requests `004b239c`, forces `004c5aa0` and `004c96c8`, the rest test `004c3c61` /
+`004c386a`. cock01's boulders (47, 98), Land's (45, 50, 60, 62, 77), pyramide's (181-183, 225), cavedoc's (106, 107, 254),
+BigBoss's (100, 101), sud0's 82.
+- Card (0x1C bytes): +4 the mass, +8 the diameter, +0x18 the longest substep (1/60 s).
+- In the air it falls and keeps its spin. On a surface the part of gravity along the normal goes, and the spin becomes
+  grip x (n x v) / R, whatever it was. **Nothing brakes it**: on flat ground it rolls on until it meets something.
+- It rests (no speed) when the ground is flat within 0.98481 and its energy is below mass / 4.
+- The move takes the mean of the old and the new velocity; the old spin is cleared on a surface, so a stone is drawn
+  turning at half its spin. As read.
+- Requests: 0x13 steers it towards ProposalVecA, always the same way round; 0x15 a force, in the first substep only.
+- **Port:** tc_cast_mec.c `roll_step`; its turn is a rotation vector (tc_v3_rotate), drawn by tc_cast_pose.
+
+## Hanging a perso under another: PROC 12 / 13 (2026-12-10; **read** unless marked)
+`PROC_12Etc_00488340` cases 0xC (Me under that perso) and 0xD (that perso under Me) call `SPO_SetParent_00483430`: the
+SuperObject changes parent and its local matrix is remade from where it is, so from then on it goes along. PROC 16 puts it
+back in the dynamic world. Users: carota's IVP_plate_forme1 (the spring on it), sud0's HEG_Shield (the boss mushroom's),
+every level's snow splash (Ed's). PROC 14 (under a channel) has no retail user.
+- **Port:** tc_ai_perso.parent, tc_cast.c `follow_parents`: once a tick, after everyone's step, each one is moved and
+  turned about Z as its parent was. FUNC 54 and PROC 15 count these as the exe's tree does.
 
 ## Custom gameplay (2026-11-12)
 

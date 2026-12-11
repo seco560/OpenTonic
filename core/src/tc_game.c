@@ -7,6 +7,7 @@
 #include <string.h>
 #include "tonic/tc_game.h"
 #include "tonic/tc_alloc.h"
+#include "tonic/tc_cam.h"
 #include "tonic/tc_ed_ai.h"
 #include "tonic/custom/tcx.h"
 #include "tc_prof_hooks.h"
@@ -232,6 +233,25 @@ static uint32_t ai_inputs(const tc_game *g, const tc_game_input *gi) {
     return r;
 }
 
+int tc_game_camera_situation(const tc_game *g) {
+    const tc_ed_ai *d = &g->main.driver;
+    if (!g->use_ai || !g->main.has_driver || d->camera < 0) return -1;
+    return (int)tc_ai_other_dsgvar_float(&d->ai, (uint32_t)d->camera, TC_AI_CAMERA_SITUATION_DSG);
+}
+
+/* The host's first person and Ed's own are kept as one. His scripts aim the blowpipe in first person in B28 / B29 ("stick
+ * mode"), entered and left by the original's camera button (Numpad 0) with the blowpipe out, and set his dsg0 = 10 there:
+ * north's two far targets (KEV_CiblePF, KEV_Bonnecible_dalfou) count a hit only then. So the button is pressed for him,
+ * a tick at a time, until the two agree; where his scripts don't read it (the blowpipe away) nothing comes of it. */
+#define AIM_PRESS_TICKS 8 /* between two presses: B28 hands over to B29, which leaves on a second press */
+static uint32_t aim_button(tc_game *g, const tc_game_input *gi) {
+    int situation = tc_game_camera_situation(g);
+    if (g->aim_wait) { g->aim_wait--; return 0; }
+    if (situation < 0 || (situation == TC_CAM_SIT_STICK) == gi->first_person) return 0;
+    g->aim_wait = AIM_PRESS_TICKS;
+    return 1u << TC_AI_IN_CAMERA;
+}
+
 /* A picture the cast's scripts asked for since the last look (tc_ai_globals.vignette): taken as tc_game.picture
  * ("Credits\\Credit06.bmp" -> "Credits/Credit06"), shown for its time. */
 static bool take_picture(tc_game *g) {
@@ -334,7 +354,7 @@ void tc_game_step(tc_game *g, float dt, const tc_game_input *gi) {
         if (++ticks > 8) { g->tick_time = 0; break; } /* a long stall: drop the backlog */
         held_back = gi->director || g->speech_held;
         still = gi->first_person || held_back; /* the director's shot: Ed waits, as the SE parks its Ed */
-        in.inputs = held_back ? 0 : ai_inputs(g, gi);
+        in.inputs = held_back ? 0 : ai_inputs(g, gi) | aim_button(g, gi);
         in.stick_x = still ? 0 : gi->move_x;
         in.stick_y = still ? 0 : gi->move_y;
         in.eye = gi->eye;

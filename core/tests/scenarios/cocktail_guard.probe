@@ -1,0 +1,27 @@
+# Glacier Cocktail's guard room, as played: the first guard's line (a press ends it), the armour guard beaten (by force: he
+# blocks shots from the front, so a fight's length varies), the wall switch, which only then holds, the guard's scene with
+# its waits for the camera, two blowpipe hits on him; he flies up and throws the switch, the skaters come out, the boulder
+# lands, and SDO_GNPSArreteED gives Ed back. Each hold must end by itself: no force on Ed or on the guard in here.
+cock01 value 0 50  run 0.5
+place 23 -45 -99  run 5  tap jump  run 8
+expect ed b 87 87 the_first_line_released_him
+force MAH_GAPoursuit 6  run 4
+place 18.0 -38.2 -99  aim MAH_InterruptMur  run 0.7  tap action  run 7
+expect MAH_InterruptMur b 3 3 the_switch_holds
+expect SDO_OuvrePorteGM b 2 2 and_the_gate_is_open
+place 17.5 -27 -99  aim off  run 2
+expect ed b 102 102 held_for_the_scene
+run 10  tap jump  run 13
+expect ed b 0 87 the_scene_released_him
+expect SDO_GNPSauve b 9 9 the_guard_fights
+place 20 9 -99  run 0.5  tap action  run 1.5
+firstperson  sight SDO_GNPSauve 0 0 2.5  run 0.5
+hold shoot  frames 3  release shoot  run 1.5
+expect SDO_GNPSauve dsg7 1 1 first_hit
+run 3.5  hold shoot  frames 3  release shoot  run 2
+expect SDO_GNPSauve dsg7 2 2 second_hit
+firstperson  sight off 0 0 0  run 28
+expect MAH_GrosseRoche3 z -97 -96 the_boulder_has_landed
+expect PAT_FrigoPatineur01 b 0 0 a_skater_on_the_ice
+expect PAT_FrigoPatineur03 b 0 0 the_last_one_too
+expect ed b 69 87 and_Ed_is_free

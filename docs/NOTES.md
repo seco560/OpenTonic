@@ -176,6 +176,8 @@ hit points (SetCounter71 / SetHitPoints from Counter37) and calls GameAction0 (P
 off, engine state 9: back from the last save) when lives are left (TakeLife), else sets dsg133 to the level and calls
 ChangeLevel('death') (the continue screen). The skier: B9 with no hit points -> B16 -> B15, the same two ends. PROC 0
 was a no-op and Ed's ChangeLevel was read by nobody: he stayed covered for good.
+- **Since 2026-12-10 the level itself restarts too, as the exe's does, and Ed starts at the level's own markers:**
+  docs/ENGINE.md "Restarts". What follows is how it was before.
 - **Port:** GameAction0 sets tc_ai_perso.restart_requested; tc_ed_ai, and Ed's ChangeLevel('death') (there is no
   game over screen yet, and the port starts with 0 lives, so every death takes that branch), put him at the last
   checkpoint or his start, refill his hit points, force his start behaviour and reflex (B63 reads dsg134 = 1 and skips

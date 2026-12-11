@@ -414,7 +414,8 @@ static void level(const char *dir, const char *name) {
             ran = best_run(&v);
             for (t = 0; super_at && t < (uint32_t)(ms * 0.06f) + 60 * 6 && !ended_at; t++) {
                 frame(&v);
-                if (c->main->reflex.behaviour != r13) ended_at = t + 1;
+                /* his mode too (dsg0, 100 and up: Super Ed): falling off a ledge takes another reflex for a moment */
+                if (c->main->reflex.behaviour != r13 && tc_ai_dsgvar_float(c->main, 0) < 100) ended_at = t + 1;
             }
             run(&v, 3, 0);
             ed_parts(&v, normal_parts); /* standing again, after it wore off */

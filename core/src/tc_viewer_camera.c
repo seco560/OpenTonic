@@ -953,9 +953,7 @@ int tc_viewer_camera_shot(const tc_viewer *v) {
 }
 
 int tc_viewer_camera_situation(const tc_viewer *v) {
-    const tc_game *p = v->game;
-    if (!p || !p->use_ai || !p->main.has_driver || p->main.driver.camera < 0) return -1;
-    return (int)tc_ai_other_dsgvar_float(&p->main.driver.ai, (uint32_t)p->main.driver.camera, 40);
+    return v->game ? tc_game_camera_situation(v->game) : -1;
 }
 
 static void set_look(tc_viewer *v, float sensitivity, bool invert_x, bool invert_y) {

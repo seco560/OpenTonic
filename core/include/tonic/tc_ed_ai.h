@@ -21,8 +21,7 @@ extern "C" {
 typedef struct tc_ed_ai_events {
     bool cover;                  /* start the cover transition (GameAction2, or a zone portal); then set screen_covered */
     bool teleported;             /* the player was moved within the level (PROC_8): start the reveal */
-    bool restarted;              /* the port's respawn after a death (GameAction0 / ChangeLevel('death')): the original
-                                    reloads the level; the host brings back the cast's level logic (tc_cast_respawn) */
+    bool restarted;              /* he started again (tc_ed_ai_restart) */
     bool camera_set;             /* ... and the camera put at `camera` */
     tc_vec3 camera;
     const char *level;           /* change level (ChangeLevel / PROC_29), lowercase; NULL none */
@@ -82,6 +81,8 @@ typedef struct tc_ed_ai {
      * model's portal records (TC_AI_NONE16 none): the Action / Jump skip (tc_ed_ai_step) holds while he is in them. */
     uint16_t walk_in[2];
     bool screen_covered;         /* host -> driver: the cover transition has finished (GameState63) */
+    bool host_restarts;          /* host-set: it runs tc_ed_ai_restart itself, at the frame's end, with the cast's
+                                    (ai.restart_requested); else the step does */
     tc_ed_ai_events events;      /* driver -> host */
 } tc_ed_ai;
 
@@ -97,6 +98,10 @@ void tc_ed_ai_free(tc_ed_ai *e);
  * Runs the portals before the AI: capture when the player comes within a portal's radius (its guards holding), then its
  * fire ops once its condition holds (see events). */
 void tc_ed_ai_step(tc_ed_ai *e, float dt, uint32_t inputs, float stick_x, float stick_y, tc_vec3 camera);
+/* His part of a restart of the level (docs/ENGINE.md "Restarts"): his variables and the camera's back to the level's but
+ * the kept ones, his start behaviour and reflex. dead (GameAction0): also at the checkpoint with his kept hit points,
+ * then the reveal; else (a change of sub-map, PROC 8) the script that asked places him. */
+void tc_ed_ai_restart(tc_ed_ai *e, bool dead);
 /* The game's tick: Tonic Trouble ran at 30 frames per second and its scripts count on it. B89's air control, for
  * example, sets the vertical speed to 0.95 x vz + 0.1 x (ticks the jump is held) every tick: at 30 ticks a held jump
  * glides down, at 60 Ed keeps rising (docs/DECOMP.md "Jumps, air control and root motion"). Step Ed with this dt and

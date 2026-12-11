@@ -189,6 +189,7 @@ typedef struct tc_game {
     bool speech_held;
     bool talk_press;             /* a fresh Action since the last tick (TC_CAST_TALK) */
     bool talk_held;              /* that Action talked to a speaker: kept from Ed's scripts until it is let go */
+    uint32_t aim_wait;           /* ticks before Ed's scripts' camera button may be pressed again (tc_game.c aim_button) */
     bool scene_said;             /* a hint scene's line is over */
     bool scene_leaving;          /* its speaker was left waiting for the scene's Ed: the port covers and goes on */
     int scene_exit;              /* the way out Ed walks now (tc_speech_data.exits), -1 none */
@@ -264,6 +265,8 @@ typedef struct tc_game_main_info {
                                     is not known) */
 } tc_game_main_info;
 tc_game_main_info tc_game_main(const tc_game *g);
+/* What Ed's scripts tell the camera he is doing (the camera perso's dsg40, TC_CAM_SIT_*); -1 without his AI. */
+int tc_game_camera_situation(const tc_game *g);
 /* A save of this game (tc_save.h), NULL: nothing to save (no Ed's AI). */
 uint8_t *tc_game_save_make(tc_game *g, const tc_game_view *view, const char *name, uint64_t time, size_t *size);
 

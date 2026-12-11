@@ -27,6 +27,8 @@
 #   make replay     -> build/replay: a recording's info, timeline, csv, check
 #   make probe      -> build/probe: a level played headless under a script of commands (place Ed, press, watch persos);
 #                      docs/OVERVIEW.md "The probe". make probecheck: its smoke run on sud0 (in the gate)
+#   make storycheck -> the puzzles of tests/scenarios played to their end (North Plain's targets, Glacier Cocktail's
+#                      boulder, a death's restart ...): probe scripts with `expect` lines
 #   make CC=arm-vita-eabi-gcc AR=arm-vita-eabi-ar lib   (cross-compile just the library)
 #   make CUSTOM=0 ...  -> the same without custom gameplay (src/custom: ours, not the game's; include/tonic/custom/tcx.h),
 #                      into build-nocustom: `make CUSTOM=0 checkall` shows the game doesn't lean on any of it
@@ -184,6 +186,12 @@ probe: $(BUILD)/probe
 probecheck: $(BUILD)/probe
 	$(BUILD)/probe -f tests/probecheck.probe -d ../files/out/ttlv
 
+# The game's puzzles played to their end (tests/scenarios, each a probe script whose `expect` lines must hold).
+SCENARIOS := $(wildcard tests/scenarios/*.probe)
+storycheck: $(BUILD)/probe
+	@failed=0; for f in $(SCENARIOS); do echo "== $$f"; \
+		$(BUILD)/probe -f $$f -d ../files/out/ttlv || failed=1; done; exit $$failed
+
 RECORDINGS := $(wildcard ../files/recordings/*.ttrec)
 replaycheck: $(BUILD)/replaycheck $(BUILD)/replay
 	$(BUILD)/replaycheck ../files/out/ttlv
@@ -204,7 +212,7 @@ menucheck: $(BUILD)/menucheck
 	$(BUILD)/menucheck ../files/out/ttlv
 
 # The gate. Each check runs whatever the others did; a red line names its log.
-GATE := check probecheck mechcheck aicheck crashcheck skicheck viewcheck portalcheck sectorcheck camcheck castcheck forcecheck movecheck replaycheck debugcheck hudcheck soundcheck menucheck particlecheck
+GATE := check probecheck storycheck mechcheck aicheck crashcheck skicheck viewcheck portalcheck sectorcheck camcheck castcheck forcecheck movecheck replaycheck debugcheck hudcheck soundcheck menucheck particlecheck
 SE_TTLV := ../files/out/se/ttlv
 checkall: all
 	@mkdir -p $(BUILD)/logs; failed=""; \
@@ -221,4 +229,4 @@ checkall: all
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all lib checkall check particlecheck aicheck mechcheck crashcheck skicheck viewcheck portalcheck sectorcheck camcheck castcheck forcecheck movecheck replaycheck debugcheck hudcheck soundcheck menucheck tapecheck perfcheck replay probe probecheck clean
+.PHONY: all lib checkall check particlecheck aicheck mechcheck crashcheck skicheck viewcheck portalcheck sectorcheck camcheck castcheck forcecheck movecheck replaycheck debugcheck hudcheck soundcheck menucheck tapecheck perfcheck replay probe probecheck storycheck clean

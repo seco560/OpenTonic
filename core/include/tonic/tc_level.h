@@ -31,6 +31,9 @@ extern "C" {
 #define TC_FLAG_ONE_SIDED (1u << 6)
 /* Set by tc_viewer on draws whose model matrix mirrors (negative determinant): the front faces' winding is reversed. */
 #define TC_FLAG_MIRRORED (1u << 7)
+/* With TC_FLAG_TRANSPARENT: the texture is added to what is behind it (x its alpha), unlit: the Special Edition's "_AD"
+ * textures (sparkles, flames, light beams; docs/SE.md "Cut-outs and added textures"). Bit 8 is the custom layer's. */
+#define TC_FLAG_ADDITIVE (1u << 9)
 /* The original's alpha test for cut-outs (GliDX6vr.dll: ALPHAFUNC GREATEREQUAL, ALPHAREF 0xE1). */
 #define TC_ALPHA_REF (225.0f / 255.0f)
 #define TC_HIDDEN 0xFFFFu /* "shown object" value of a hidden channel */
@@ -215,7 +218,8 @@ typedef struct tc_cast_entry {
     uint16_t id;                 /* as perso nodes: level perso k + 1 */
     uint16_t prso;               /* its entry in tc_level.persos (drawn with its parts, keyed by object), 0xFFFF none */
     uint16_t family, sector, initial_state;
-    uint8_t hit_points, hit_points_max, active, dead, mechanics, animation, reinit; /* std game +0x14 ... +0x2B */
+    uint8_t hit_points, hit_points_max, active, dead, mechanics, animation; /* std game +0x14 ... +0x2B */
+    uint8_t init_type;           /* std game +0x20 (TC_CAST_INIT_*): when it starts again */
     uint8_t flags;               /* TC_CAST_MAY_FORCE_MAIN, _SAVE_POINT, _ALWAYS_AWAKE, _RUN_FIRST, _SCENE */
     uint16_t flags2;             /* TC_CAST2_MOVES_MAIN, _DIRECTOR (0 in exports before 2026-11-13) */
     float radius2;               /* std game +0x2C: -1 always, else the squared activation radius */
@@ -233,6 +237,9 @@ typedef struct tc_cast_entry {
     uint16_t family_type;        /* CMEC: its family's index (std game +0; what T22 nodes hold), 0xFFFF unknown */
 } tc_cast_entry;
 extern const tc_cast_collide tc_cast_no_collide;
+#define TC_CAST_INIT_ON_REMOVAL 1u /* removed, it starts again at once, inactive (GAM_Objinit_00419a80) */
+#define TC_CAST_INIT_ONCE 3u       /* from here on (3, 4): a restart leaves it out once removed (GAM_Objinit_00419f20) */
+#define TC_CAST_INIT_ONCE_EVER 4u  /* ... and the level's file keeps it out on later visits too (GAM_00423af0) */
 #define TC_CAST_MAY_FORCE_MAIN 1u /* its PROC 237 / 238 may set the main actor's behaviours (tools/ttre/cast.py) */
 #define TC_CAST_SAVE_POINT 2u     /* a save point: when it takes itself out, the main actor's checkpoint is where he is */
 #define TC_CAST_ALWAYS_AWAKE 4u   /* on the engine's always-awake list (gpt -> 0x8c172c): runs whatever sector the main
@@ -249,6 +256,8 @@ extern const tc_cast_collide tc_cast_no_collide;
                                      elsewhere, by its own scripts (docs/PORTALS.md "The arches run themselves") */
 #define TC_CAST2_DIRECTOR 2u       /* flags2: a camera director (GenD_Cam): it picks the camera's shots (docs/CAMERA.md
                                      "The directors' shots") */
+#define TC_CAST2_DYNAMICS 4u      /* flags2: it has dynamics: the engine moves and places it (tools/ttre/cast.py
+                                     _has_dynamics); without, its states' ID cards mean nothing */
 #define TC_CAST_TABLES 32u        /* the entry carries its scripts' strings and constant vectors (tables_size, tables) */
 /* A perso's inventory object (perso +0x34 -> { u16 amount, i16 slot }; .ttlv INVT): picked up, `amount` goes onto
  * save value `slot` (PROC 142, 0x419310). */
@@ -422,6 +431,11 @@ typedef struct tc_ways {
 /* The ways of a perso (by id), or NULL. */
 const tc_perso_ways *tc_ways_of(const tc_ways *w, int32_t perso);
 
+/* .ttlv SPOT (tools/ttre/ttlv.py spots): a marker for Ed or the camera (std game +0x24; tc_cast_pick_checkpoint). */
+#define TC_SPOT_ED 1
+#define TC_SPOT_CAMERA 2
+typedef struct tc_level_spot { uint16_t kind, sector; tc_vec3 position; float heading; } tc_level_spot;
+
 /* .ttlv PRTC (tools/ttre/ai.py particles_chunk; docs/ENGINE.md "Particles"): the particle sources the scripts set on a
  * perso (PROC 214 Proc_SetParticleGenerator, node type 37 = an index here; PROC 212 / 213 turn it on / off). One
  * source = the exe's MSPrtSrc record {generator, particle system, field, ...}: the generator puts new particles in its
@@ -488,6 +502,8 @@ typedef struct tc_level {
     tc_cast_data cast;           /* .ttlv CAST (count 0: none) */
     tc_pcol pcol;                /* .ttlv PCOL (count 0: none; older files baked the persos' collision into COLL) */
     tc_ways ways;
+    uint32_t spot_count;         /* .ttlv SPOT (absent: none): where a restart may put Ed and the camera back */
+    tc_level_spot *spots;
     uint32_t particle_source_count; /* .ttlv PRTC (absent: none; PROC 214 then does nothing) */
     tc_particle_source *particle_sources;
     uint32_t sound_rolloff_count; /* .ttlv SND3 (absent: none): the persos with a sound rolloff of their own */

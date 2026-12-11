@@ -45,6 +45,15 @@ static SDL_GPUColorTargetBlendState alpha_blend(void) {
     return b;
 }
 
+/* Added to what is there, its alpha left alone. */
+static SDL_GPUColorTargetBlendState additive_blend(void) {
+    SDL_GPUColorTargetBlendState b = alpha_blend();
+    b.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+    b.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
+    b.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+    return b;
+}
+
 static SDL_GPUSampleCount sample_count(int samples) {
     switch (samples) {
     case 2: return SDL_GPU_SAMPLECOUNT_2;
@@ -63,9 +72,10 @@ static bool msaa_supported(const gpu *g, int samples) {
 
 /* tc_vertex is the packed GPU layout: pos3, normal3, uv2 floats, 3 x rgba8 baked sets, uv2, centre3 (64 bytes).
  * coverage: alpha to coverage (only takes effect with multisampling). */
+typedef enum level_blend { BLEND_NONE, BLEND_ALPHA, BLEND_ADD } level_blend; /* a level pipeline's */
 /* cull: 0 both faces, 1 back faces culled (front counter-clockwise: TC_FLAG_ONE_SIDED), 2 the same mirrored (front
  * clockwise: TC_FLAG_MIRRORED). */
-static SDL_GPUGraphicsPipeline *level_pipeline(gpu *g, SDL_GPUShader *vs, SDL_GPUShader *fs, bool blended,
+static SDL_GPUGraphicsPipeline *level_pipeline(gpu *g, SDL_GPUShader *vs, SDL_GPUShader *fs, level_blend blend,
                                                bool depth_write, bool coverage, int cull) {
     static const SDL_GPUVertexAttribute attributes[] = {
         {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, offsetof(tc_vertex, position)},
@@ -86,7 +96,7 @@ static SDL_GPUGraphicsPipeline *level_pipeline(gpu *g, SDL_GPUShader *vs, SDL_GP
     SDL_GPUColorTargetDescription color;
     SDL_zero(color);
     color.format = g->swapchain_format;
-    if (blended) color.blend_state = alpha_blend();
+    if (blend != BLEND_NONE) color.blend_state = blend == BLEND_ADD ? additive_blend() : alpha_blend();
 
     SDL_GPUGraphicsPipelineCreateInfo info;
     SDL_zero(info);
@@ -200,12 +210,7 @@ static SDL_GPUGraphicsPipeline *particle_pipeline(gpu *g, bool additive) {
     SDL_GPUColorTargetDescription color;
     SDL_zero(color);
     color.format = g->swapchain_format;
-    color.blend_state = alpha_blend();
-    if (additive) {
-        color.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-        color.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ZERO;
-        color.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
-    }
+    color.blend_state = additive ? additive_blend() : alpha_blend();
     SDL_GPUGraphicsPipelineCreateInfo info;
     SDL_zero(info);
     info.vertex_shader = g->particle_vs;
@@ -232,14 +237,14 @@ static SDL_GPUGraphicsPipeline *particle_pipeline(gpu *g, bool additive) {
 }
 
 static void release_level_pipelines(gpu *g) {
-    SDL_GPUGraphicsPipeline **pipelines[] = {&g->textured, &g->flat, &g->textured_blended, &g->flat_no_depth_write,
+    SDL_GPUGraphicsPipeline **pipelines[] = {&g->textured, &g->flat, &g->textured_blended, &g->textured_added, &g->flat_no_depth_write,
                                              &g->shadow, &g->particles, &g->particles_add};
     for (size_t i = 0; i < SDL_arraysize(pipelines); i++) {
         if (*pipelines[i]) SDL_ReleaseGPUGraphicsPipeline(g->device, *pipelines[i]);
         *pipelines[i] = NULL;
     }
     for (int k = 0; k < 2; k++)
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 5; i++) {
             if (g->culled[k][i]) SDL_ReleaseGPUGraphicsPipeline(g->device, g->culled[k][i]);
             g->culled[k][i] = NULL;
         }
@@ -248,20 +253,22 @@ static void release_level_pipelines(gpu *g) {
 /* The four level pipelines for g->msaa. Only the opaque textured one uses alpha to coverage: blended surfaces need
  * their alpha for blending, flat ones have none. */
 static bool level_pipelines(gpu *g) {
-    g->textured = level_pipeline(g, g->level_vs, g->textured_fs, false, true, true, 0);
-    g->flat = level_pipeline(g, g->level_vs, g->flat_fs, false, true, false, 0);
-    g->textured_blended = level_pipeline(g, g->level_vs, g->textured_fs, true, false, false, 0);
-    g->flat_no_depth_write = level_pipeline(g, g->level_vs, g->flat_fs, false, false, false, 0);
+    g->textured = level_pipeline(g, g->level_vs, g->textured_fs, BLEND_NONE, true, true, 0);
+    g->flat = level_pipeline(g, g->level_vs, g->flat_fs, BLEND_NONE, true, false, 0);
+    g->textured_blended = level_pipeline(g, g->level_vs, g->textured_fs, BLEND_ALPHA, false, false, 0);
+    g->textured_added = level_pipeline(g, g->level_vs, g->textured_fs, BLEND_ADD, false, false, 0);
+    g->flat_no_depth_write = level_pipeline(g, g->level_vs, g->flat_fs, BLEND_NONE, false, false, 0);
     for (int k = 0; k < 2; k++) { /* the one-sided materials' (TC_FLAG_ONE_SIDED); optional: both faces without them */
-        g->culled[k][0] = level_pipeline(g, g->level_vs, g->textured_fs, false, true, true, 1 + k);
-        g->culled[k][1] = level_pipeline(g, g->level_vs, g->flat_fs, false, true, false, 1 + k);
-        g->culled[k][2] = level_pipeline(g, g->level_vs, g->textured_fs, true, false, false, 1 + k);
-        g->culled[k][3] = level_pipeline(g, g->level_vs, g->flat_fs, false, false, false, 1 + k);
+        g->culled[k][0] = level_pipeline(g, g->level_vs, g->textured_fs, BLEND_NONE, true, true, 1 + k);
+        g->culled[k][1] = level_pipeline(g, g->level_vs, g->flat_fs, BLEND_NONE, true, false, 1 + k);
+        g->culled[k][2] = level_pipeline(g, g->level_vs, g->textured_fs, BLEND_ALPHA, false, false, 1 + k);
+        g->culled[k][3] = level_pipeline(g, g->level_vs, g->flat_fs, BLEND_NONE, false, false, 1 + k);
+        g->culled[k][4] = level_pipeline(g, g->level_vs, g->textured_fs, BLEND_ADD, false, false, 1 + k);
     }
     g->shadow = g->shadow_vs && g->shadow_fs ? shadow_pipeline(g) : NULL; /* optional: the level draws without it */
     g->particles = g->particle_vs && g->particle_fs ? particle_pipeline(g, false) : NULL; /* optional too */
     g->particles_add = g->particle_vs && g->particle_fs ? particle_pipeline(g, true) : NULL;
-    if (g->textured && g->flat && g->textured_blended && g->flat_no_depth_write) return true;
+    if (g->textured && g->flat && g->textured_blended && g->textured_added && g->flat_no_depth_write) return true;
     release_level_pipelines(g);
     return false;
 }

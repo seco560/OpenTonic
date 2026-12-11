@@ -137,6 +137,9 @@ static const struct approach { const char *level, *perso, *by, *why; } approache
     {"sud0", "HEG_BossMush", "SDO_EspionMagicMush",
      "the boss's first hint holds Ed until its spy has talked, and the spy (at the arena's way in, 22 from the boss, "
      "talking within 5) is met on the way: set beside the boss, Ed never is"},
+    {"pyramide", "Gun_GenSuperviseur", "Gun_MomieEntree",
+     "it holds Ed until the hall's mummy has opened the gates and gone (COND 91 on her), and she sleeps until he is "
+     "within 36 of her: he walks in past her, 60 from it; set beside it, Ed never wakes her"},
 };
 
 /* LEVEL_cast.txt beside the level (tools/ttre/cast.py's listing): perso id -> instance name; empty when not found. */

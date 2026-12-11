@@ -24,6 +24,8 @@
  *                                 camera's lookleft lookright lookup lookdown: the arrow keys)
  *              tap A              held 6 frames, run         pulse A S          6 frames every S seconds (0: off)
  *              stick X Y          the move stick (-1..1, y forward)             free               all of the above off
+ *              firstperson        first person on / off (the 0 key)
+ *              sight P DX DY DZ   first person's look kept on P's place + that  sight off 0 0 0
  *   print      watch W | unwatch W   W: P, ed, game or camera: a line whenever its behaviours, state, hit points ... change
  *              every S            the watched lines every S seconds too (0: changes only)
  *              show W             one line now               info P             its static data (family, states, cards)
@@ -32,7 +34,10 @@
  *              cars               custom gameplay's cars (tcx.h): where
  *   state      power MASK         the game's powers (0x... ok)                  value K V          save value K
  *              hp P N             hit points                 dsg P K            dsgvar K, as a float
- *              setdsg P K V       dsgvar K = V (float)
+ *              setdsg P K V       dsgvar K = V (float)         force P B          its normal behaviour made B
+ *   check      expect P KEY LOW HIGH WHAT   P's KEY is within LOW .. HIGH, or the run fails (exit 1) though it goes on;
+ *                                 WHAT names it (one word). KEY: b r st (behaviour, reflex, state) hp active x y z,
+ *                                 dsgK, or d (how far from Ed along the ground)
  * Audits while a recording replays (-r), by environment: PROBE_CLIP=1 (the eye inside a drawn perso, or the near plane
  * in one; PROBE_CLIP_ALL=1 counts see-through ones too), PROBE_CAMCUT=1 (the eye pulled in at once, what lies between).
  * Exit 0, or 1 with the reason on a command it could not do. */
@@ -110,6 +115,8 @@ static struct {
     float pulse[TC_VA_COUNT];     /* seconds between presses, 0 off */
     float stick_x, stick_y;
     int32_t aim;                  /* perso id Ed keeps turned to, 0 none */
+    int32_t sight;                /* perso id first person looks at (+ sight_off), 0 none */
+    tc_vec3 sight_off;
     /* print */
     int32_t watch[MAX_WATCH];     /* perso id, ED, GAME */
     char seen[MAX_WATCH][160];    /* the watched line's last state, to print on a change */
@@ -342,11 +349,43 @@ static void info(int32_t id) {
            e->collide->meets, e->zone_count, e->collide->zde.zone_count);
     printf("  AI: keep_off_main %d removal_guard %d read_only_for_cast %d forces_blocked %u removals_kept %u\n", a->ai->keep_off_main,
            a->ai->removal_guard, a->ai->read_only_for_cast, a->ai->forces_blocked, a->ai->removals_kept);
+    for (s = 0; s < e->collide->zde.zone_count; s++) { /* where its zones are now: to aim at with `sight` */
+        const tc_zde_zone *z = &e->collide->zde.zones[s];
+        uint32_t k;
+        if (!s) printf("  axes: x (%.2f %.2f %.2f) y (%.2f %.2f %.2f) z (%.2f %.2f %.2f)\n", (double)e->world.m[0], (double)e->world.m[4],
+                       (double)e->world.m[8], (double)e->world.m[1], (double)e->world.m[5], (double)e->world.m[9],
+                       (double)e->world.m[2], (double)e->world.m[6], (double)e->world.m[10]);
+        for (k = z->first; k < z->first + z->count; k++) {
+            const tc_zde_prim *q = &e->collide->zde.prims[k];
+            printf("  zone %u%s: kind %u type %#x (%.2f %.2f %.2f) (%.2f %.2f %.2f)\n", s, z->part ? " part" : "", q->kind, q->type,
+                   (double)q->a.x, (double)q->a.y, (double)q->a.z, (double)q->b.x, (double)q->b.y, (double)q->b.z);
+        }
+    }
+    {
+        const tc_perso_ways *ways = tc_ways_of(&S.level.ways, id);
+        uint32_t w, k;
+        for (w = 0; ways && w < ways->count; w++) {
+            const tc_way *q = &S.level.ways.ways[ways->first + w];
+            printf("  way %u:", w);
+            for (k = 0; k < q->count; k++) {
+                const tc_waypoint *at = &S.level.ways.waypoints[S.level.ways.points[q->first + k] - 1];
+                printf(" (%.2f %.2f %.2f) r %.2f%s", (double)at->position.x, (double)at->position.y, (double)at->position.z,
+                       (double)at->radius, at->father ? " on a perso" : "");
+            }
+            printf("\n");
+        }
+    }
     for (s = 0; s < f->state_count; s++) {
         uint16_t card = f->cards ? f->cards[s] : 0xFFFF;
         uint16_t body = e->collide->body && s < e->collide->state_count ? e->collide->body[s] : 0xFFFF;
-        printf("  state %3u  card %5d type %3d  body %d\n", s, card == 0xFFFF ? -1 : card,
+        printf("  state %3u  card %5d type %3d  body %d", s, card == 0xFFFF ? -1 : card,
                card == 0xFFFF ? -1 : (int)S.level.cast.cards[card].type, body == 0xFFFF ? -1 : body);
+        if (card != 0xFFFF) {
+            const tc_ai_card *k = &S.level.cast.cards[card];
+            uint32_t w;
+            for (w = 0; w < k->word_count; w++) printf(" %g", tc_ai_card_f32(k, 4 + 4 * w));
+        }
+        printf("\n");
     }
 }
 
@@ -441,6 +480,12 @@ static int frame(void) {
         const tc_cast_actor *t = actor(S.aim);
         if (t) p->heading = heading_to(p->position, t->ai->position);
     }
+    if (S.sight && p && actor(S.sight)) { /* from where his shots leave (tc_main.c launch_main: 1.30 up) */
+        tc_vec3 to = tc_v3_add(actor(S.sight)->ai->position, S.sight_off), from = p->position;
+        float dx = to.x - from.x, dy = to.y - from.y;
+        S.v.camera.yaw = TC_PI - heading_to(from, to);
+        S.v.camera.pitch = atan2f(to.z - (from.z + 1.3f), sqrtf(dx * dx + dy * dy));
+    }
     tc_viewer_update(&S.v, FRAME);
     { uint32_t count, opaque; tc_viewer_draws(&S.v, &count, &opaque); }
     S.frame++;
@@ -503,12 +548,43 @@ static int perso_word(const char *cmd, bool allow_ed, bool allow_game, int32_t *
     return 1;
 }
 
+static int failed_checks;
+
+/* expect P KEY LOW HIGH WHAT, P read: one line, ok or FAIL. */
+static int expect(int32_t id) {
+    const tc_ai_perso *ai = ai_of(id);
+    const tc_player *p = player();
+    const char *key = next(), *what;
+    tc_vec3 at = id == ED && p ? p->position : ai->position;
+    float low = num(), high = num(), v;
+    bool ok;
+    char l[96];
+    what = next();
+    if (!strcmp(key, "b")) v = ai->normal.behaviour;
+    else if (!strcmp(key, "r")) v = ai->reflex.behaviour;
+    else if (!strcmp(key, "st")) v = ai->state;
+    else if (!strcmp(key, "hp")) v = (float)ai->hit_points;
+    else if (!strcmp(key, "active")) v = ai->active && !ai->frozen && !ai->dead;
+    else if (!strcmp(key, "x")) v = at.x;
+    else if (!strcmp(key, "y")) v = at.y;
+    else if (!strcmp(key, "z")) v = at.z;
+    else if (!strcmp(key, "d") && p) v = hypotf(at.x - p->position.x, at.y - p->position.y);
+    else if (!strncmp(key, "dsg", 3)) v = tc_ai_dsgvar_float(ai, (uint32_t)atoi(key + 3));
+    else return fail("expect has no key", key);
+    ok = v >= low && v <= high;
+    if (!ok) failed_checks++;
+    label(id, l, sizeof l);
+    printf("%7.2f %s %s: %s %s = %g (%g .. %g)\n", S.time, ok ? "ok  " : "FAIL", what, l, key, (double)v, (double)low, (double)high);
+    return 1;
+}
+
 static int command(const char *cmd) {
     static const struct { const char *name; int args; } arity[] = {
         {"run", 1}, {"frames", 1}, {"until", 3}, {"place", 3}, {"heading", 1}, {"near", 1}, {"at", 4}, {"face", 1}, {"aim", 1},
         {"hold", 1}, {"release", 1}, {"tap", 1}, {"pulse", 2}, {"stick", 2}, {"free", 0}, {"watch", 1}, {"unwatch", 1},
         {"every", 1}, {"show", 1}, {"info", 1}, {"list", 0}, {"skipped", 0}, {"power", 1}, {"value", 2}, {"hp", 2},
-        {"dsg", 2}, {"setdsg", 3}, {"portals", 0}, {"portal", 1}, {"cars", 0}, {"car", 1}};
+        {"dsg", 2}, {"setdsg", 3}, {"force", 2}, {"portals", 0}, {"portal", 1}, {"cars", 0}, {"car", 1},
+        {"firstperson", 0}, {"sight", 4}, {"expect", 5}};
     uint32_t i;
     int32_t id;
     tc_player *p = player();
@@ -516,6 +592,13 @@ static int command(const char *cmd) {
     if (i == sizeof arity / sizeof arity[0]) return fail("unknown command", cmd);
     if (!need(arity[i].args, cmd)) return 0;
 
+    if (!strcmp(cmd, "firstperson")) { tc_viewer_toggle_first_person(&S.v); return 1; }
+    if (!strcmp(cmd, "sight")) {
+        const char *w = next();
+        S.sight = strcmp(w, "off") ? resolve(w, false) : 0;
+        S.sight_off.x = num(), S.sight_off.y = num(), S.sight_off.z = num();
+        return S.sight > 0 || !strcmp(w, "off") ? 1 : fail("no such perso here", w);
+    }
     if (!strcmp(cmd, "run")) return run_frames((uint32_t)lroundf(num() / FRAME));
     if (!strcmp(cmd, "frames")) return run_frames((uint32_t)atoi(next()));
     if (!strcmp(cmd, "until")) {
@@ -642,6 +725,7 @@ static int command(const char *cmd) {
         return 1;
     }
     if (!perso_word(cmd, true, false, &id)) return 0;
+    if (!strcmp(cmd, "expect")) return expect(id);
     if (!strcmp(cmd, "hp")) { ai_of(id)->hit_points = atoi(next()); return 1; }
     if (!strcmp(cmd, "dsg")) {
         uint32_t k = (uint32_t)atoi(next());
@@ -650,6 +734,7 @@ static int command(const char *cmd) {
         printf("%7.2f [%s] dsg%u = %g\n", S.time, l, k, (double)tc_ai_dsgvar_float(ai_of(id), k));
         return 1;
     }
+    if (!strcmp(cmd, "force")) { tc_ai_force_behaviour(ai_of(id), (uint16_t)atoi(next())); return 1; }
     /* setdsg */
     { uint32_t k = (uint32_t)atoi(next()); tc_ai_dsgvar_set_float(ai_of(id), k, num()); }
     return 1;
@@ -871,5 +956,5 @@ int main(int argc, char **argv) {
     else ok = load_level(S.dir, next(), NULL, 0);
     while (ok && at_word < word_count) ok = command(next());
     unload_level();
-    return ok ? 0 : 1;
+    return ok && !failed_checks ? 0 : 1;
 }

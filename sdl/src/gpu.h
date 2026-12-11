@@ -11,11 +11,12 @@ typedef struct gpu {
     SDL_GPUDevice *device;
     SDL_GPUTextureFormat swapchain_format, depth_format;
     /* Level pipelines (as Renderer.swift): textured and flat (opaque, depth write); TC_FLAG_TRANSPARENT surfaces
-     * are drawn after everything opaque without writing depth: textured alpha-blended, or flat. */
-    SDL_GPUGraphicsPipeline *textured, *flat, *textured_blended, *flat_no_depth_write;
-    /* The same four culling back faces (TC_FLAG_ONE_SIDED): [0] front counter-clockwise, [1] clockwise (a mirroring
-     * matrix, TC_FLAG_MIRRORED); each NULL: drawn two-sided. */
-    SDL_GPUGraphicsPipeline *culled[2][4];
+     * are drawn after everything opaque without writing depth: textured alpha-blended (TC_FLAG_ADDITIVE:
+     * added), or flat. */
+    SDL_GPUGraphicsPipeline *textured, *flat, *textured_blended, *textured_added, *flat_no_depth_write;
+    /* The same culling back faces (TC_FLAG_ONE_SIDED): [0] front counter-clockwise, [1] clockwise (a mirroring
+     * matrix, TC_FLAG_MIRRORED); in each opaque textured, opaque flat, blended, flat without depth, added; each NULL: drawn two-sided. */
+    SDL_GPUGraphicsPipeline *culled[2][5];
     /* Multisample antialiasing of the level (1 = off): the level pipelines and 3D targets use this many samples,
      * resolved into the swapchain at the end of the 3D pass. Opaque textured surfaces get alpha to coverage then,
      * so alpha-tested cutouts (foliage, fences, sprites) are antialiased too. */

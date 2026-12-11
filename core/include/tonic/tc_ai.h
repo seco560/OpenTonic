@@ -46,9 +46,12 @@ typedef struct tc_ai_behaviour { int32_t schedule; uint16_t first_script, script
  * player's save, or with the level's own file, written on the way out of a level and read back on the way in. */
 #define TC_AI_DSG_SAVE_PLAYER 1
 #define TC_AI_DSG_SAVE_LEVEL 2
+#define TC_AI_DSG_KEPT 4         /* a restart leaves it as it is (tc_ai_dsg_restart) */
 typedef struct tc_ai_dsgvar { uint32_t offset; uint8_t type; uint8_t save; } tc_ai_dsgvar;
 int tc_ai_dsg_width(uint8_t type); /* bytes of a dsgvar of this type in the buffers */
 typedef struct tc_ai_dsg_def { uint16_t count; uint32_t size; tc_ai_dsgvar *vars; uint8_t *initial; } tc_ai_dsg_def;
+/* AI_004875a0 with the restart's reason: every variable back to its initial value but the kept ones. */
+void tc_ai_dsg_restart(const tc_ai_dsg_def *d, uint8_t *dsg);
 typedef struct tc_ai_transition { uint16_t target, via; } tc_ai_transition;
 typedef struct tc_ai_state {
     int16_t next;                /* state that follows when the animation ends (-1 none; itself = loop) */
@@ -390,11 +393,14 @@ typedef struct tc_ai_globals {
     /* The save values (31 i16 at DAT_004ec6d0, GAM_004195f0 / GAM_00419620): FUNC 93 reads one, PROC 143 adds one, PROC
      * 144 sets one (story progress, the bees ...). Their starting values are the save data's: the port starts at 0. */
     int16_t values[31];
-    /* Port: where the main actor comes back after dying (GameAction0, tc_ed_ai): where he stood when a save point (the
-     * cast's DFM_Save, TC_CAST_SAVE_POINT) took itself out; none: his start. */
-    bool has_checkpoint;
-    tc_vec3 checkpoint;
+    /* Where the main actor, and the camera, come back on a restart: the level's markers nearest to him at the last save
+     * (tc_cast_pick_checkpoint; the exe writes them over both persos' starting matrices); none: his start. */
+    bool has_checkpoint, has_checkpoint_camera;
+    tc_vec3 checkpoint, checkpoint_camera;
     float checkpoint_heading;
+    bool pick_checkpoint;        /* asked this tick (PROC 1, PROC 118, the level's arrival): picked at the tick's end */
+    bool map_change;             /* PROC 8 this tick (engine state 0x1B): the level restarts at the tick's end, then both
+                                    persos are placed */
     /* Port: the game asked to be saved (PROC 118 SaveGame; a save point, as the checkpoint above): the host saves
      * (tc_viewer_save_serial, tc_save.h). The exe writes its files there (SAI, GAM_00421500). */
     uint32_t save_serial;
@@ -475,6 +481,11 @@ struct tc_ai_perso {
     uint32_t contacts;           /* TC_AI_CONTACT_* */
     uint32_t report_high;        /* host-fed: the report bits above them (0x10000 | 0x20000: on a perso; COND 37) */
     int32_t standing_on;         /* host-fed: the perso it rides (FUNC 54, Func_GetFather), 0 none */
+    /* PROC 12 / 13 (SPO_SetParent_00483430): the perso it hangs under, 0 none, and where that one was when it was last
+     * followed: the host carries this one along (tc_cast.c follow_parents). Ends with PROC 16, or by standing on a perso. */
+    int32_t parent;
+    tc_vec3 parent_at;
+    float parent_heading;
     bool mech_moving;            /* host-fed: its mechanics moved it last step (dynamics velocity_snap != 0: MoveLift's
                                     end test, META_28Cont_004a09c0) */
     struct tc_collision *world;  /* host-fed: FUNC 162's probe (NULL: nothing in the way) */
@@ -674,6 +685,8 @@ float tc_ai_dsgvar_float(const tc_ai_perso *p, uint32_t i);
 /* The camera perso's dsgvar that picks its shot (camera reflex 2: 5 the ski follow, 6 a fixed place; tc_cam.h
  * TC_CAM_SHOT_*): the cast may write it to the camera (read_only_for_cast's exception). */
 #define TC_AI_CAMERA_SHOT_DSG 39
+/* ... and the one Ed's scripts tell it what he is doing with (tc_cam.h TC_CAM_SIT_*). */
+#define TC_AI_CAMERA_SITUATION_DSG 40
 /* The fixed shot's parameters (shot 6: camera B8 -> B7; docs/CAMERA.md "The fixed shot"): */
 #define TC_AI_CAMERA_SHOT_FIXED 6    /* shot 6: the fixed shot (tc_cam.h TC_CAM_SHOT_FIXED) */
 /* The camera's default parameter record, +0x30 .. +0x4C (docs/CAMERA.md "The parameter record"): distance min / max, the

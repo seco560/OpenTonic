@@ -249,12 +249,13 @@ static void draw_mesh(draw_ctx *c, const tc_view_draw *d) {
     if (m->index_count == 0 || d->index_count == 0 || d->first_index + d->index_count > m->index_count) return;
     const tc_surface *s = &tc_viewer_mesh(&v->viewer, d->mesh)->surface;
     bool transparent = (d->flags & TC_FLAG_TRANSPARENT) != 0 || d->alpha < 1; /* a perso's fade: blended */
+    bool added = (d->flags & TC_FLAG_ADDITIVE) != 0;
     SDL_GPUTexture *tex = d->texture >= 0 && v->textures ? v->textures[d->texture] : NULL;
     /* one-sided materials: back faces culled (front counter-clockwise; a mirroring matrix reverses it) */
     SDL_GPUGraphicsPipeline *const *culled = (d->flags & TC_FLAG_ONE_SIDED) ? g->culled[(d->flags & TC_FLAG_MIRRORED) ? 1 : 0] : NULL;
     if (tex) {
-        SDL_GPUGraphicsPipeline *p = culled ? culled[transparent ? 2 : 0] : NULL;
-        bind(c, p ? p : transparent ? g->textured_blended : g->textured);
+        SDL_GPUGraphicsPipeline *p = culled ? culled[added ? 4 : transparent ? 2 : 0] : NULL;
+        bind(c, p ? p : added ? g->textured_added : transparent ? g->textured_blended : g->textured);
         int wrap = (d->flags & TC_FLAG_WRAP_U ? 1 : 0) | (d->flags & TC_FLAG_WRAP_V ? 2 : 0);
         SDL_GPUTextureSamplerBinding samplers[2] = {{tex, g->level_samplers[wrap]}, {v->lightmap, g->clamp_sampler}};
         SDL_BindGPUFragmentSamplers(c->pass, 0, samplers, 2);

@@ -1,0 +1,13 @@
+# A death puts the level back (docs/ENGINE.md "Restarts"): Ed falls off North Plain's platform, starts again on solid
+# ground with his hit points, and the platform waits at its start. Before 2026-12-10 it was gone and the way shut.
+north value 0 50
+place 452.86 115.2 -78.0  run 2
+until KEV_Plate_Forme_Joyeuse 2 60
+place 411.5 150 -100  run 9
+expect ed hp 5 5 hit_points_back
+expect ed b 79 88 his_own_again
+expect KEV_Plate_Forme_Joyeuse x 452 454 the_platform_at_its_start
+expect KEV_Plate_Forme_Joyeuse active 1 1 the_platform_is_back
+place 452.86 115.2 -78.0  run 2
+until KEV_Plate_Forme_Joyeuse 2 60
+expect KEV_Plate_Forme_Joyeuse d 0 2.7 second_ride

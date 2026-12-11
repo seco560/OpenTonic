@@ -12,6 +12,7 @@ Rows are stored bottom-up (TGA's default origin); decode() returns them top-down
 Special Edition (1998) textures use the older header (10 bytes): u32 width, u32 height, u8 channels (3 = BGR, 4 =
 BGRA, 8 bits each), u8 repeat_byte; the same planar RLE (planes in TGA byte order). Told apart by the first u32: the
 retail format codes are small (88..4444), an old header's width is a power of two >= 8 with a sane height after it.
+Its 3-channel textures have no alpha: the ones named "...NZ" are cut out by a colour key (color_keyed).
 Engine UVs address GF rows directly, so v=0 is the bottom row of the upright image.
 """
 import struct
@@ -78,6 +79,20 @@ def decode_old(buf):
     rgba[2::4], rgba[1::4], rgba[0::4] = out[:plane], out[plane:2 * plane], out[2 * plane:3 * plane]
     rgba[3::4] = out[3 * plane:] if ch == 4 else b'\xff' * plane
     return w, h, flip(rgba, w, h)
+
+
+def color_keyed(path, w, h, rgba):
+    """decode()'s picture with the Special Edition's cut-out made alpha, as its loader does (GLI_xLoadTextureInTexelField
+    -> FUN_0044f690): a texture without alpha whose name ends in "NZ" (FUN_0044fc70 gives it flags 0x12) is transparent
+    where its colour & 0xf8f8f8 is its key's. The key (TextureInfo +0x40) is black in all 11 levels. The loader also
+    bleeds the neighbours' colours into those texels; the frontends do that for every texture with alpha. Retail's
+    textures come with their alpha, so this leaves them as they are."""
+    stem = path.replace('\\', '/').rsplit('/', 1)[-1].rsplit('.', 1)[0]
+    if not stem.upper().endswith('NZ') or any(a != 255 for a in rgba[3::4]):
+        return w, h, rgba
+    out = bytearray(rgba)
+    out[3::4] = bytes(0 if r < 8 and g < 8 and b < 8 else 255 for r, g, b in zip(rgba[0::4], rgba[1::4], rgba[2::4]))
+    return w, h, bytes(out)
 
 
 def to_png(w, h, rgba):

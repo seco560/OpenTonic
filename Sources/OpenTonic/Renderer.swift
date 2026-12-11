@@ -83,6 +83,8 @@ import TonicCore
     private var flatPipeline: MTLRenderPipelineState!
     /// TC_FLAG_TRANSPARENT surfaces: alpha blended, drawn after everything opaque without writing depth.
     private var blendedPipeline: MTLRenderPipelineState!
+    /// TC_FLAG_ADDITIVE ones: added to what is behind them, otherwise as the blended.
+    private var additivePipeline: MTLRenderPipelineState!
     private let blendedDepthState: MTLDepthStencilState
     /// Screen transitions and the loading screen's black (docs/PORTALS.md): 2D quads over the frame.
     private var overlayPipeline: MTLRenderPipelineState!
@@ -226,15 +228,15 @@ import TonicCore
     /// Switches multisampling: the 3D targets and every pipeline (they must match its sample count).
     func setMSAA(_ wanted: Int) throws {
         let n = supported(wanted)
-        func pipeline(_ fragment: String, blended: Bool = false, coverage: Bool = false) throws -> MTLRenderPipelineState {
+        func pipeline(_ fragment: String, blended: Bool = false, additive: Bool = false, coverage: Bool = false) throws -> MTLRenderPipelineState {
             let d = MTLRenderPipelineDescriptor()
-            if blended {
+            if blended || additive {
                 let c = d.colorAttachments[0]!
                 c.isBlendingEnabled = true
                 c.sourceRGBBlendFactor = .sourceAlpha
-                c.destinationRGBBlendFactor = .oneMinusSourceAlpha
-                c.sourceAlphaBlendFactor = .one
-                c.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+                c.destinationRGBBlendFactor = additive ? .one : .oneMinusSourceAlpha
+                c.sourceAlphaBlendFactor = additive ? .zero : .one
+                c.destinationAlphaBlendFactor = additive ? .one : .oneMinusSourceAlpha
             }
             d.vertexFunction = library.makeFunction(name: "level_vertex")
             d.fragmentFunction = library.makeFunction(name: fragment)
@@ -258,6 +260,7 @@ import TonicCore
         texturedPipeline = try pipeline("level_fragment_textured", coverage: true)
         flatPipeline = try pipeline("level_fragment_flat")
         blendedPipeline = try pipeline("level_fragment_textured", blended: true)
+        additivePipeline = try pipeline("level_fragment_textured", additive: true)
         let sd = MTLRenderPipelineDescriptor()
         sd.vertexFunction = library.makeFunction(name: "shadow_vertex")
         sd.fragmentFunction = library.makeFunction(name: "shadow_fragment")
@@ -467,6 +470,7 @@ import TonicCore
     /// OPENTONIC_SHOT_PHOTO=seconds: photo mode on then, and a photo asked for as Space does (the photo's own path).
     private static let shotPhoto = Double(ProcessInfo.processInfo.environment["OPENTONIC_SHOT_PHOTO"] ?? "")
     private var shotPhotoDone = 0
+    private var shotScript = ShotScript(ProcessInfo.processInfo.environment["OPENTONIC_SHOT_DO"] ?? "")
     private var shotClock = 0.0, shotNext = 0, shotsPending = 0, shotPlaced = false
 
     private func takeShot(_ cmd: MTLCommandBuffer, _ texture: MTLTexture) {
@@ -657,7 +661,7 @@ import TonicCore
             let transparent = d.flags & TC_FLAG_TRANSPARENT != 0 || d.alpha < 1  // a perso's fade: blended
             var flags = SIMD2<UInt32>(d.flags, !transparent && msaa > 1 ? 1 : 0)  // coverage: as the textured pipeline
             if d.texture >= 0, let tex = textures[Int(d.texture)] {
-                enc.setRenderPipelineState(transparent ? blendedPipeline : texturedPipeline)
+                enc.setRenderPipelineState(d.flags & TC_FLAG_ADDITIVE != 0 ? additivePipeline : transparent ? blendedPipeline : texturedPipeline)
                 let wrap = (d.flags & TC_FLAG_WRAP_U != 0 ? 1 : 0) | (d.flags & TC_FLAG_WRAP_V != 0 ? 2 : 0)
                 enc.setFragmentSamplerState(samplers[wrap], index: 0)
                 enc.setFragmentTexture(tex, index: 0)
@@ -740,9 +744,11 @@ import TonicCore
                 if shotPhotoDone == 1 { requestPhoto(view) }
                 shotPhotoDone += 1
             }
+            shotScript.run(v, clock: shotClock)
             if Renderer.shotTurn != 0 { tc_viewer_mouse_look(v, Renderer.shotTurn * dt * 400, 0) }
-            for h in Renderer.shotHolds {
-                tc_viewer_set_action(v, tc_view_action(rawValue: h.action), shotClock >= h.from && shotClock < h.to)
+            for action in Set(Renderer.shotHolds.map(\.action)) {  // held while any of its holds lasts
+                let held = Renderer.shotHolds.contains { $0.action == action && shotClock >= $0.from && shotClock < $0.to }
+                tc_viewer_set_action(v, tc_view_action(rawValue: action), held)
             }
             if shotNext < Renderer.shotTimes.count, shotClock >= Renderer.shotTimes[shotNext] {
                 takeShot(cmd, drawable.texture)

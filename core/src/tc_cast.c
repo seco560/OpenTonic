@@ -371,30 +371,43 @@ static level_save *find_save(uint32_t level, uint16_t perso, uint16_t var) {
     return NULL;
 }
 
+/* The value's place in the table, made if it has none; NULL: out of memory, it is not kept. */
+static level_save *place_save(uint32_t level, uint16_t perso, uint16_t var) {
+    level_save *s = find_save(level, perso, var);
+    if (s) return s;
+    if (g_save_count == g_save_room) {
+        uint32_t room = g_save_room ? g_save_room * 2 : 256;
+        level_save *more = (level_save *)tc_calloc(room, sizeof(*more));
+        if (!more) return NULL;
+        if (g_saves) memcpy(more, g_saves, g_save_count * sizeof(*more));
+        tc_free(g_saves);
+        g_saves = more;
+        g_save_room = room;
+    }
+    s = &g_saves[g_save_count++];
+    s->level = level;
+    s->perso = perso;
+    s->var = var;
+    return s;
+}
+
+/* A perso's std game flag "removed" (+0x17), saved like a dsgvar for those the game takes out for good
+ * (GAM_00423af0: std game +0x20 = 4). */
+#define SAVE_REMOVED 0xFFFFu
+
 static void save_actor(uint32_t level, const tc_cast_actor *a) {
     const tc_ai_dsg_def *d = &a->model.dsg;
+    level_save *s;
     uint16_t k;
     if (!a->ai->model || !a->ai->dsg) return;
+    if (a->entry->init_type == TC_CAST_INIT_ONCE_EVER && (s = place_save(level, a->entry->id, SAVE_REMOVED)) != NULL) {
+        s->size = 1;
+        s->bytes[0] = a->ai->dead;
+    }
     for (k = 0; d->vars && k < d->count; k++) {
         int w = tc_ai_dsg_width(d->vars[k].type);
-        level_save *s;
         if (!(d->vars[k].save & TC_AI_DSG_SAVE_LEVEL) || d->vars[k].offset + (uint32_t)w > d->size) continue;
-        s = find_save(level, a->entry->id, k);
-        if (!s) {
-            if (g_save_count == g_save_room) {
-                uint32_t room = g_save_room ? g_save_room * 2 : 256;
-                level_save *more = (level_save *)tc_calloc(room, sizeof(*more));
-                if (!more) return; /* out of memory: this one is not kept */
-                if (g_saves) memcpy(more, g_saves, g_save_count * sizeof(*more));
-                tc_free(g_saves);
-                g_saves = more;
-                g_save_room = room;
-            }
-            s = &g_saves[g_save_count++];
-            s->level = level;
-            s->perso = a->entry->id;
-            s->var = k;
-        }
+        if ((s = place_save(level, a->entry->id, k)) == NULL) return;
         s->size = (uint8_t)w;
         memcpy(s->bytes, a->ai->dsg + d->vars[k].offset, (size_t)w);
     }
@@ -414,22 +427,8 @@ bool tc_cast_level_saves_get(uint32_t i, tc_cast_level_value *out) {
 }
 
 bool tc_cast_level_saves_put(const tc_cast_level_value *v) {
-    level_save *s = find_save(v->level, v->perso, v->var);
-    if (!s) {
-        if (g_save_count == g_save_room) {
-            uint32_t room = g_save_room ? g_save_room * 2 : 256;
-            level_save *more = (level_save *)tc_calloc(room, sizeof(*more));
-            if (!more) return false;
-            if (g_saves) memcpy(more, g_saves, g_save_count * sizeof(*more));
-            tc_free(g_saves);
-            g_saves = more;
-            g_save_room = room;
-        }
-        s = &g_saves[g_save_count++];
-        s->level = v->level;
-        s->perso = v->perso;
-        s->var = v->var;
-    }
+    level_save *s = place_save(v->level, v->perso, v->var);
+    if (!s) return false;
     s->size = v->size <= sizeof(s->bytes) ? v->size : (uint8_t)sizeof(s->bytes);
     memcpy(s->bytes, v->bytes, s->size);
     return true;
@@ -440,13 +439,19 @@ void tc_cast_level_save(const tc_cast *c) {
     for (i = 0; i < c->count; i++) save_actor(level, &c->actors[i]);
 }
 
-/* An actor's start: what an earlier visit (or this one, before a restart) left in its level-saved variables. */
+/* An actor's start: what an earlier visit left in its level-saved variables. */
 static void load_actor(const tc_cast *c, tc_cast_actor *a) {
     const tc_ai_dsg_def *d = &a->model.dsg;
+    const level_save *removed;
     uint32_t level;
     uint16_t k;
     if (!g_save_count || !a->ai->dsg) return;
     level = level_key(c);
+    removed = find_save(level, a->entry->id, SAVE_REMOVED);
+    if (removed && removed->bytes[0] && a->entry->init_type == TC_CAST_INIT_ONCE_EVER) {
+        a->ai->dead = true;
+        a->ai->active = false;
+    }
     for (k = 0; d->vars && k < d->count; k++) {
         const level_save *s;
         if (!(d->vars[k].save & TC_AI_DSG_SAVE_LEVEL)) continue;
@@ -460,7 +465,7 @@ static void load_actor(const tc_cast *c, tc_cast_actor *a) {
 }
 
 /* The AI's start (tc_ai_init) with the cast's links and the entry's std game. */
-static tc_result start_actor(tc_cast *c, tc_cast_actor *a) {
+static tc_result init_actor(tc_cast *c, tc_cast_actor *a) {
     const tc_cast_entry *e = a->entry;
     tc_ai_perso *p = a->ai;
     tc_result r = tc_ai_init(p, &a->model);
@@ -479,7 +484,7 @@ static tc_result start_actor(tc_cast *c, tc_cast_actor *a) {
     p->family_type = e->family_type;
     p->active = e->active != 0 && !(e->flags & TC_CAST_SPAWN); /* a template: out until instanced (cast_spawn) */
     p->dead = e->dead != 0;
-    p->reinit = e->reinit != 0;
+    p->reinit = e->init_type == TC_CAST_INIT_ON_REMOVAL;
     p->keep_off_main = !(e->flags & TC_CAST_MAY_FORCE_MAIN);
     p->zones_of = e;
     p->brisk = (e->flags & TC_CAST_TALK) != 0;
@@ -504,8 +509,14 @@ static tc_result start_actor(tc_cast *c, tc_cast_actor *a) {
     a->sector.sector = e->sector;
     a->sector.position = p->position;
     a->sector.placed = 0;
-    load_actor(c, a);
     return TC_OK;
+}
+
+/* ... and what an earlier visit to the level left in it. */
+static tc_result start_actor(tc_cast *c, tc_cast_actor *a) {
+    tc_result r = init_actor(c, a);
+    if (r == TC_OK) load_actor(c, a);
+    return r;
 }
 
 /* The main actor's links the cast gives him (tc_cast_init). */
@@ -626,6 +637,7 @@ tc_result tc_cast_init(tc_cast *c, const tc_level *l, tc_ai_perso *main) {
     uint32_t i, n = 0;
     memset(c, 0, sizeof(*c));
     c->globals.powers = TC_AI_POWERS_ALL; /* port: every power from the start (tc_ai.h) */
+    c->globals.pick_checkpoint = true; /* the level's arrival saves (GAM_Initeng_0040de70's "Auto save") */
     c->globals.lives = 3; /* a new game's (the user, 2026-11-12; the exe's start value is not read); a level change carries them */
     c->globals.inv = d->inv; /* the inventory objects (PROC 142, FUNC 95-97) */
     c->globals.inv_count = d->inv_count;
@@ -805,13 +817,14 @@ static void root_to_proposal(tc_ai_perso *p) {
 }
 
 /* AI_00488010 SetPositionFrom on an actor (its own PROC 27, or another's PROC 27 / 8: tc_ai_perso.place_requested): one
- * with dynamics (a family with cards: AI_00492010 / AI_00491f80 return without) is put there, off its carrier
+ * with dynamics (AI_00492010 / AI_00491f80 return without: carota's spring on its platform stays there, whatever place
+ * IVP_plate_forme1 gives it) is put there, off its carrier
  * (GAM_00428ea0), its sector looked up again (the exe's two calls put it 0.5 higher, then at the place: DAT_004d2cc0 =
  * -0.5, DAT_004d2cc8 = 0.5). The activation (GAM_Objinit_004199f0) is the interpreter's. */
 static void place_actor(tc_cast *c, tc_cast_actor *a, tc_vec3 at, const tc_sectors *s) {
-    const tc_cast_family *f = &c->level->cast.families[a->entry->family];
     tc_ai_perso *p = a->ai;
-    if (!f->cards) return;
+    if (!(a->entry->flags2 & TC_CAST2_DYNAMICS)) return;
+    p->parent = 0;
     p->position = a->position_prev = at;
     if (a->has_body && a->body) {
         a->body->position = at;
@@ -883,15 +896,13 @@ static void step_actor(tc_cast *c, tc_cast_actor *a, float dt, const tc_sectors 
          * neither. cock01's skaters (PAT_FrigoPatineur*) deactivate themselves in their first schedule, after which it set
          * them going (GoToWaypoint, GoOverWay): kept as props, their mechanics carried them along that move for good,
          * through the walls (the user's recording 2026-11-20_023738); the tape shows them only once activated (29 s) */
-        moves = p->run_mechanics && !p->frozen;
+        moves = p->run_mechanics && !p->frozen && (a->entry->flags2 & TC_CAST2_DYNAMICS) != 0; /* GAM_MecFrame_0042b2b0 */
         if (moves && p->model->state_count) root_to_proposal(p);
         tc_ai_step_parts(p, dt, think, animate);
         if (p->launch_channel >= 0) launch(c, a, (uint32_t)p->launch_channel); /* its animation's launch event */
         /* saved: here (it took itself out, or the removal guard kept it: a save point's radius may exceed TC_CAST_NEAR) */
         if (was_active && (!p->active || p->frozen) && (a->entry->flags & TC_CAST_SAVE_POINT) && c->main) {
-            c->globals.has_checkpoint = true;
-            c->globals.checkpoint = c->main->position;
-            c->globals.checkpoint_heading = c->main->heading;
+            c->globals.pick_checkpoint = true;
             c->globals.save_serial++;
         }
         /* the game's requests (the engine states the scripts set): the cover, a level change */
@@ -999,6 +1010,38 @@ static void step_pass(tc_cast *c, bool first, float dt, const tc_sectors *s, uin
             step_actor(c, &c->actors[i], dt, s, main_sector, main_pos);
             pose_actor(c, &c->actors[i]);
         }
+}
+
+/* The persos hung under another (PROC 12 / 13, tc_ai_perso.parent): each moved and turned as its parent was since it was
+ * last followed. Port: once, at the tick's end, about the vertical axis (the exe's tree carries the whole matrix; the
+ * parents the scripts name only turn about it), in the level's order, so a parent's parent should come first. A walker
+ * that stands on something rides that instead (its integrator re-parents it, tc_mec_walk.carrier). */
+static void follow_parents(tc_cast *c) {
+    uint32_t i;
+    for (i = 0; i < c->count; i++) {
+        tc_cast_actor *a = &c->actors[i];
+        tc_ai_perso *p = a->ai;
+        const tc_ai_perso *q;
+        tc_vec3 d;
+        float turn;
+        if (!p->model || p->parent <= 0) continue;
+        q = cast_find(c, p->parent);
+        if (!q || !q->model || p->standing_on > 0) {
+            p->parent = 0;
+            continue;
+        }
+        turn = q->heading - p->parent_heading;
+        d = tc_v3_sub(p->position, p->parent_at);
+        d = tc_v3(d.x * cosf(turn) - d.y * sinf(turn), d.x * sinf(turn) + d.y * cosf(turn), d.z);
+        d = tc_v3_add(q->position, d);
+        p->parent_at = q->position;
+        p->parent_heading = q->heading;
+        if (turn == 0 && d.x == p->position.x && d.y == p->position.y && d.z == p->position.z) continue;
+        p->position = d;
+        p->heading += turn;
+        if (c->sectors && a->sector.sector != TC_SECTOR_NONE) tc_sector_move(&a->sector, c->sectors, p->position);
+        pose_actor(c, a);
+    }
 }
 
 /* The exe's order (docs/ENGINE.md "The frame"): the run-first list (0x8c1738, GAM_004287b0: the platforms, lifts,
@@ -1138,6 +1181,7 @@ static void move_surfaces(tc_cast *c, float dt, const tc_sectors *s) {
 
 void tc_cast_step_rest(tc_cast *c, float dt, const tc_sectors *s, uint16_t main_sector) {
     step_pass(c, false, dt, s, main_sector);
+    follow_parents(c);
     move_sectors(c, dt);
     move_surfaces(c, dt, s);
 }
@@ -1186,6 +1230,7 @@ void tc_cast_tick(tc_cast *c, float dt, const tc_sectors *s) {
     }
     TC_PROF_END(TC_PZ_CAST_REST, prof);
     if (!stepped) main_brain_tick(c, dt); /* the last of the walk */
+    follow_parents(c);
     move_sectors(c, dt);
     move_surfaces(c, dt, s);
 }
@@ -1267,9 +1312,8 @@ bool tc_cast_pose(const tc_cast *c, const tc_cast_actor *a, float t, tc_mat34 *w
     const tc_cast_family *f;
     const tc_ai_state *st;
     const tc_cast_anim *an;
-    float frame, d, cs, sn;
+    float frame;
     uint32_t n, s0;
-    int r;
     if (!p->model || !p->active || !p->model->state_count) return false;
     f = &c->level->cast.families[a->entry->family];
     st = &p->model->states[p->state];
@@ -1286,28 +1330,20 @@ bool tc_cast_pose(const tc_cast *c, const tc_cast_actor *a, float t, tc_mat34 *w
     s->s1 = s0 + 1 < n ? s0 + 1 : (st->next == (int16_t)p->state ? 0 : n - 1);
     *anim = an;
     /* The placement turned about Z by the heading's change (local -Y = the front, along (sin h, -cos h)), where its
-     * mechanics put it (between the last two ticks); tilted ones (card type 7 under a rider) by their whole rotation
+     * mechanics put it (between the last two ticks); tilted ones (type 7 under a rider, type 9 rolling) by their whole turn
      * relative to the placement's heading. */
     *world = a->entry->world;
     {
-        tc_vec3 rot = a->dyn->tilted ? a->dyn->rot : tc_v3(0, 0, p->heading), r0 = a->rot_prev, pos;
-        tc_vec3 axis;
-        float angle, m3[9];
+        tc_vec3 rot = a->dyn->tilted ? a->dyn->rot : tc_v3(0, 0, p->heading), r0 = a->rot_prev, pos, col;
+        tc_vec3 back = tc_v3(0, 0, -a->heading0);
         int k;
         rot = tc_v3_add(r0, tc_v3_scale(tc_v3_sub(rot, r0), t));
         pos = tc_v3_add(a->position_prev, tc_v3_scale(tc_v3_sub(p->position, a->position_prev), t));
-        rot.z -= a->heading0;
-        angle = tc_v3_length(rot);
-        if (angle > 1e-7f) {
-            axis = tc_v3_scale(rot, 1 / angle);
-            cs = cosf(angle), sn = sinf(angle), d = 1 - cs;
-            m3[0] = cs + axis.x * axis.x * d;          m3[1] = axis.x * axis.y * d - axis.z * sn; m3[2] = axis.x * axis.z * d + axis.y * sn;
-            m3[3] = axis.y * axis.x * d + axis.z * sn; m3[4] = cs + axis.y * axis.y * d;          m3[5] = axis.y * axis.z * d - axis.x * sn;
-            m3[6] = axis.z * axis.x * d - axis.y * sn; m3[7] = axis.z * axis.y * d + axis.x * sn; m3[8] = cs + axis.z * axis.z * d;
-            for (r = 0; r < 3; r++)
-                for (k = 0; k < 3; k++)
-                    world->m[4 * r + k] = m3[3 * r] * a->entry->world.m[k] + m3[3 * r + 1] * a->entry->world.m[4 + k] +
-                                          m3[3 * r + 2] * a->entry->world.m[8 + k];
+        for (k = 0; k < 3; k++) { /* the matrix's columns: its axes */
+            col = tc_v3(a->entry->world.m[k], a->entry->world.m[4 + k], a->entry->world.m[8 + k]);
+            col = rot.x == 0 && rot.y == 0 ? tc_v3_rotate(tc_v3(0, 0, rot.z - a->heading0), col)
+                                           : tc_v3_rotate(rot, tc_v3_rotate(back, col));
+            world->m[k] = col.x, world->m[4 + k] = col.y, world->m[8 + k] = col.z;
         }
         world->m[3] = pos.x;
         world->m[7] = pos.y;
@@ -1326,13 +1362,57 @@ static void keep_alias(tc_cast *c) {
     c->alias_saved_size = g->model->dsg.size;
 }
 
-void tc_cast_respawn(tc_cast *c) {
+/* The kept variables (TC_AI_DSG_KEPT) back over a fresh start's initial values, from `was`. */
+static void keep_vars(tc_cast_actor *a, const uint8_t *was) {
+    const tc_ai_dsg_def *d = &a->model.dsg;
+    uint16_t k;
+    for (k = 0; d->vars && k < d->count; k++) {
+        uint32_t at = d->vars[k].offset, w = (uint32_t)tc_ai_dsg_width(d->vars[k].type);
+        if (!(d->vars[k].save & TC_AI_DSG_KEPT) || at + w > d->size) continue;
+        /* as load_actor: its own saved state, moved on, may take it out past the removal guard */
+        if ((d->vars[k].save & TC_AI_DSG_SAVE_LEVEL) && memcmp(a->ai->dsg + at, was + at, w) != 0) a->ai->level_restored = true;
+        memcpy(a->ai->dsg + at, was + at, w);
+    }
+}
+
+/* GAM_Objinit_00419f20 (reason 4) on one actor: from its start, where it was placed (its matrix is one of the save
+ * module's values with the restart's flag, 0x20: SAI_004812b0), its variables initial but the kept ones; one of
+ * TC_CAST_INIT_ONCE or above that was removed stays out. */
+static void restart_actor(tc_cast *c, tc_cast_actor *a) {
+    tc_ai_perso *p = a->ai;
+    bool removed = p->dead || (p->frozen && !p->frozen_inactive); /* frozen: the removal guard's stand-in for it */
+    uint16_t serial = p->sound_serial;
+    uint8_t *was = p->dsg; /* kept past the AI's end */
+    if (!p->model || (a->entry->flags & (TC_CAST_TALK | TC_CAST_SCENE))) return; /* the port's scenes run on */
+    if (removed && a->entry->init_type >= TC_CAST_INIT_ONCE) return;
+    p->dsg = NULL;
+    tc_ai_free(p);
+    if (init_actor(c, a) != TC_OK) {
+        memset(p, 0, sizeof(*p));
+    } else {
+        if (was) keep_vars(a, was);
+        p->sound_serial = (uint16_t)(serial + 1); /* its sounds stop (GAM_Objinit_00419e50: every channel does) */
+    }
+    tc_free(was);
+    a->generated = -1;
+    a->talking = false;
+}
+
+/* GAM_0042a0b0: the sectors the scripts moved, back where the level has them. */
+static void restart_sectors(tc_cast *c) {
+    static const tc_mat34 identity = {{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}};
     uint32_t i;
-    /* Read: GameAction0 goes back to the last save (engine state 9), and the fix Ed's progress variables are saved
-     * with the player (TC_AI_DSG_SAVE_PLAYER), so they come back as saved: the ski levels' stage (dsg148, 3 at the
-     * finish) is not the finish's any more when World starts again and tests it. Port: there are no saves, so they go
-     * back to the level's start; and only where the fix Ed is not the player himself (on the other levels his death's
-     * own flags live among his dsgvars: not looked at one by one). */
+    for (i = 0; i < c->moving_sector_count; i++)
+        if (c->world) tc_collision_move_sector(c->world, c->moving_sectors[i].sector, &identity);
+    c->moving_sector_count = 0;
+    c->globals.sector_order_count = 0;
+}
+
+void tc_cast_restart(tc_cast *c) {
+    uint32_t i;
+    /* The ski levels' retry: the fix Ed's stage (dsg148, 3 at the finish) must not be the finish's any more when World
+     * starts again and tests it. Port: his player-saved variables go back to the level's start; only where the fix Ed is
+     * not the player himself. The exe keeps them (their init word is 0), so what puts the stage back there is **open**. */
     if (c->alias_saved && c->main && c->main->alias_dsg && c->main->alias_dsg->model && c->main->alias_dsg->dsg &&
         c->main->alias_dsg->model->dsg.size == c->alias_saved_size) {
         const tc_ai_dsg_def *d = &c->main->alias_dsg->model->dsg;
@@ -1343,16 +1423,50 @@ void tc_cast_respawn(tc_cast *c) {
                 memcpy(c->main->alias_dsg->dsg + d->vars[k].offset, c->alias_saved + d->vars[k].offset, w);
         }
     }
-    tc_cast_level_save(c); /* the level-saved variables are not put back (their init flag): start_actor returns them */
-    for (i = 0; i < c->count; i++) {
-        tc_cast_actor *a = &c->actors[i];
-        /* The undrawn persos that started active: the level's logic (the start text and the race clock's World, the
-         * finish gates, the pit markers), whether it took itself out or runs on. Not the templates, nor a scene's. */
-        if (a->entry->prso != 0xFFFF || !a->entry->active || !a->ai->model) continue;
-        if (a->entry->flags & (TC_CAST_SPAWN | TC_CAST_TALK | TC_CAST_SCENE)) continue;
-        tc_ai_free(a->ai);
-        if (start_actor(c, a) != TC_OK) memset(a->ai, 0, sizeof(*a->ai));
+    restart_sectors(c);
+    /* the engine's cinematic camera, as a level starts: no shot's target nor lens outlives the scene that asked for it */
+    c->globals.cam_mode = 0, c->globals.cam_perso = c->globals.cam_target = 0, c->globals.cam_focal = 0;
+    for (i = 0; i < c->count; i++) restart_actor(c, &c->actors[i]);
+    for (i = 0; i < c->ghost_count; i++) { /* the level's own; the fix's camera is the main actor's (tc_ed_ai_restart) */
+        tc_cast_ghost_perso *g = &c->ghosts[i];
+        if (g->fix_role == 0 && g->main_other == -1) tc_ai_dsg_restart(&g->model.dsg, g->ai.dsg);
     }
+}
+
+/* GAM_00423e80's look through one sector's markers: the nearest of each kind so far. */
+static void nearest_spots(const tc_level *l, uint16_t sector, tc_vec3 at, const tc_level_spot *best[2], float d2[2]) {
+    uint32_t i;
+    for (i = 0; i < l->spot_count; i++) {
+        const tc_level_spot *s = &l->spots[i];
+        int k = s->kind == TC_SPOT_CAMERA;
+        float d = tc_v3_length_sq(tc_v3_sub(s->position, at));
+        if (s->sector != sector || (best[k] && d >= d2[k])) continue;
+        best[k] = s;
+        d2[k] = d;
+    }
+}
+
+void tc_cast_pick_checkpoint(tc_cast *c, const tc_sectors *s, uint16_t sector, tc_vec3 at, float heading) {
+    const tc_level_spot *best[2] = {NULL, NULL};
+    float d2[2] = {0, 0};
+    uint16_t k;
+    tc_ai_globals *g = &c->globals;
+    if (!c->level->spot_count) { /* port: a level without markers (the SE's, an imported one): where he stands */
+        g->has_checkpoint = true, g->has_checkpoint_camera = false;
+        g->checkpoint = at;
+        g->checkpoint_heading = heading;
+        return;
+    }
+    if (!s || sector >= s->count) return;
+    nearest_spots(c->level, sector, at, best, d2);
+    if (!best[0] || !best[1]) /* else also the sectors its activity list holds (+0x64) */
+        for (k = 0; k < s->sectors[sector].active_count; k++)
+            nearest_spots(c->level, s->sectors[sector].active[k], at, best, d2);
+    if (!best[0] || !best[1]) return; /* none near: as the last save left it */
+    g->has_checkpoint = g->has_checkpoint_camera = true;
+    g->checkpoint = best[0]->position;
+    g->checkpoint_heading = best[0]->heading;
+    g->checkpoint_camera = best[1]->position;
 }
 
 void tc_cast_unknown(const tc_cast *c, uint32_t *out) {

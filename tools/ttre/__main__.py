@@ -161,7 +161,7 @@ def main(argv):
             data = a.read(e)
             if png and dest.lower().endswith('.gf'):
                 try:
-                    data = gf.to_png(*gf.decode(data))
+                    data = gf.to_png(*gf.color_keyed(e.path, *gf.decode(data)))
                     dest = dest[:-3] + '.png'
                 except Exception as ex:
                     failed += 1

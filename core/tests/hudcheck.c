@@ -4,6 +4,7 @@
  *     runs in another;
  *   - sud0: the standard HUD comes in at the level's start and leaves after five seconds; its quads stay on a screen of
  *     any shape, the left ones by the left edge and the right ones by the right;
+ *   - first person: the game's gunsight alone, the viewer's stand-in only where the HUD has none;
  *   - the inventory: a bonus picked up raises its save value, and Ed's shots take bees.
  * Usage: hudcheck [out/ttlv] [pictures prefix]: with a prefix, writes <prefix>_<name>.ppm (the HUD over grey, 4:3 and
  * 16:9) to look at. Levels or a hud.tthd from before this was built: an info line, no failure. Test-only stdio. */
@@ -359,6 +360,35 @@ static void sud0(const char *dir) {
 }
 
 
+/* Ed's aim in first person: one gunsight, the game's own in the HUD, not the viewer's stand-in over it as well. */
+static void gunsight(const char *dir) {
+    game g;
+    tc_view_overlay o;
+    tc_view_hud hud;
+    uint32_t before, aiming;
+    bool stand_in, hidden;
+    char text[160];
+    if (!start(&g, dir, "north")) return;
+    frames(&g.v, 60);
+    tc_viewer_set_action(&g.v, TC_VA_ACTION, true); /* the blowpipe out */
+    frames(&g.v, 4);
+    tc_viewer_set_action(&g.v, TC_VA_ACTION, false);
+    frames(&g.v, 90);
+    before = tc_viewer_hud(&g.v, 4.0f / 3, &hud) ? hud.count : 0;
+    tc_viewer_toggle_first_person(&g.v);
+    frames(&g.v, 60);
+    aiming = tc_viewer_hud(&g.v, 4.0f / 3, &hud) ? hud.count : 0;
+    stand_in = tc_viewer_crosshair(&g.v, 4.0f / 3, &o);
+    g.v.game->hud.loaded = false; /* no hud.tthd: the stand-in is the only one */
+    hidden = !tc_viewer_crosshair(&g.v, 4.0f / 3, &o);
+    g.v.game->hud.loaded = true;
+    snprintf(text, sizeof text, "north: one gunsight while Ed aims, the game's (B%u; HUD quads %u, then %u)",
+             (unsigned)g.v.game->main.driver.ai.normal.behaviour, before, aiming);
+    check(g.v.game->main.driver.ai.normal.behaviour == 29 && aiming > 0 && !stand_in && !hidden, text);
+    picture(&g.v, "gunsight_4x3", 640, 480);
+    stop(&g);
+}
+
 /* The levels outside the retail game (tc_hud.left_only; the user, 2026-11-14): Ed's life, head and lives on the left,
  * the right side clean. An imported level (no cast: SSX_Trick, the skier) and the Special Edition's sud0, when converted.
  * An SSX course (2026-11-16, .ttai AUTO 2): the skier waits behind the custom layer's start text, the game's "Press
@@ -417,6 +447,7 @@ int main(int argc, char **argv) {
     data_checks();
     totalski(dir);
     sud0(dir);
+    gunsight(dir);
     {
         char se[1024];
         snprintf(se, sizeof se, "%s/../se/ttlv", dir);

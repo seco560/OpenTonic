@@ -23,7 +23,7 @@ import os
 import shutil
 import struct
 
-from . import chunks
+from . import chunks, se_ed
 from .sna import find_file
 
 SOURCES = 'files/sources'
@@ -594,7 +594,9 @@ def export_level(level, out_ttlv, tex_root=OUT + '/Textures', levels_dir=LEVELS,
         src = None
     skier, cast = donor_cast(level) if src else (False, None)
     data = level_data(level, levels_dir, skier)
-    r = ttlv.write(data, out_ttlv, tex_root=tex_root, ed_donor=src, skip_decals=skier, cast_body=cast)
+    # the Ed who walks there, and the ids his .ttai names persos by
+    ed = se_ed.RetailEd(os.path.splitext(WALK_DONOR)[0] if skier else name, RETAIL_LEVELS) if src else None
+    r = ttlv.write(data, out_ttlv, tex_root=tex_root, ed_donor=src, skip_decals=skier, cast_body=cast, retail_ed=ed)
     ai_out, ttai_path = None, os.path.splitext(out_ttlv)[0] + '.ttai'
     ttai = os.path.splitext(src)[0] + '.ttai' if src else None
     walk_src = find_file(os.path.join(retail_ttlv, f'{WALK_DONOR}.ttai'))

@@ -1,0 +1,10 @@
+# North Plain's dead end under the ceiling target (KEV_Bonnecible_dalfou, 50 degrees up): shot in first person, the slab
+# goes down and lets Ed on. Before 2026-12-10 it could not be hit (ED.dsg0 == 10 was never set).
+north value 0 50
+place 2 -4 -42  run 4
+expect KEV_Bonnecible_dalfou b 1 1 waiting
+tap action  run 1.5
+firstperson  sight KEV_Bonnecible_dalfou 0 0 1.3  run 1.2
+hold shoot  frames 4  release shoot  run 4
+expect KEV_Bonnecible_dalfou b 2 3 target_hit
+expect ed b 29 103 his_own_again

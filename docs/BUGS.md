@@ -459,6 +459,41 @@ popcorn machine never starts; (d) the corn cob's shots never rebound from the ta
   about sound is kept between runs but the Dolby option (off in the user's options.cfg).
 - **Sfx.swift** still has its own Mixer (the same design); it could take the core's.
 
+## The night of 2026-12-10: north and Glacier Cocktail to the end (Claude)
+
+The user: "some targets that don't work, some puzzles that get stuck". All of it awaits a playtest; "app" means looked at in
+pictures of the running macOS app, the rest is headless. The scenarios are in core/tests/scenarios (`make storycheck`).
+
+**Fixed:**
+- **North's two far targets took no shot** (the ceiling's and the platform's): they count a hit only while Ed is in his own
+  aim (B29), which the port's first person never put him in. docs/CAMERA.md. Ceiling target: app.
+- **Shots went under the gunsight** by up to a unit; they go to what it covers now (**port**). App.
+- **After a death, or between sub-maps, puzzles stayed as they were left** (north's platform gone for good, cock01's
+  puzzles half done): the level restarts as the exe's does, from its own markers. docs/ENGINE.md "Restarts". A death and
+  its restart: app.
+- **cock01's boulder, and the others, did not roll** (card type 9). docs/ENGINE.md "Rolling stones". cock01's and
+  cavedoc's: app.
+- **cock01's skating guards stood still above the ice**: they fall to it and skate. App.
+- **carota's spring stayed behind when its platform moved** (PROC 12 / 13). Headless only.
+- **Fixtures were moved and placed by their family's cards** (doors, hives, targets): only persos with dynamics are now.
+- **pyramide's mummy hall let Ed go at once** (COND 91). Headless only.
+- **North's flying coin jumped 2.4 units as it set off** (docs/ENGINE.md, the type 7 sweep). App.
+
+**Played to their end:** cock01's guard room (switch, guard, skaters, boulder, Ed free: app); north's ceiling target, far
+platform with its restart, and the last stretch: the coin steered by eleven targets (85, 86, 88, 87, 89, 90, 91, 92, 94, 93,
+95) and up the ledge at its end (the first hops: app); marmite's and pyramide's shooting galleries; Land's turntable; cavedoc's
+corn fight and the arch behind it; carota's spring. sud0's two drawbridge targets move their bridge.
+
+**Open:**
+- **The coin stops short of its goal by targets 94 and 93** (1.3 and about 1.9 units; its script wants 1): its sphere rests on
+  the rock, so its flying state never ends. The next target still moves it on. Whether the original does the same is not
+  known: the sweep is the exe's as read.
+- **LeCanyon's target 11** (158.8, 397.6, 113.8): no place found where Ed can stand with a clear line to it within 190
+  units. 10, 12, 15 and 17 are hit from his platforms or ledges. How it is meant to be shot is not known.
+- **BigBoss** was followed only as far as Grogh's tower chasing Ed; its four targets wait for the fight's stages.
+- A cast perso riding another does not turn with it (`card_step` loses the carrier's turn).
+- forcecheck's BigBoss 66, red since 2026-11-22, passes now, probably by the new restart; which change did it was not traced.
+
 ## Linux playtest up to Glacier Cocktail (2026-11-17; the user on the Celeron box)
 
 The user: "a cromulent gameplay experience, most of the time"; all the way to Glacier Cocktail with very few noclips.
@@ -499,3 +534,23 @@ platforms on the way to the north plain.
   the follow camera; an F9 mark in a recording at the moment would say which.
 - **Checks:** viewcheck `platforms_scenario` (both carota platforms, the slab and its lever, north's death camera): 4 of
   its 5 checks fail on the code before this change. Not seen in the app: all of it.
+
+## Special Edition scripts, open (2026-12-11)
+
+The SE levels' persos run since 2026-12-11 (docs/SE.md "The level persos run"). Headless only so far. To do, in order:
+1. **pyramide, Gun_GenPierre2 (perso 8308): softlock.** It forces Ed's fall (B60) every tick while he is in its zone and he
+   lands inside it, so the fall starts over for ever. SE B96 has no set-up, only a rule on its own clock (dsg47), so forcing
+   it again loses nothing; retail's B60 restarts the clock. Fix: in se_ed.py, force it only when he is not in B60 / B77.
+2. **castcheck's pit test on the SE** fails on cock01 and pyramide (8 lines): it drops Ed on the marker, and the SE's zones
+   are beside it. Dropped into the real zones, cock01's three and pyramide's first pit work. Use the zone's centre. cock01's
+   fall is covered 1.2 to 1.8 s later, the test allows 1.2: read why before touching the limit.
+3. **Totalski**: castcheck's "Ed dies and comes back, and runs" fails (he is back, ran 0.0); it failed before this work too.
+4. **SE camera scripts** (SetCameraMode, SetCameraAngle ...: 1,000s of calls) do nothing, but mode 6 starts the outro's
+   director shot, which holds Ed: pyramide's entrance mummy uses it (Gun_MomieEntree, B11). Check it in the app.
+5. SE sounds and animation events, fonts, speech, Ed's B58 / B71 / R28 / B5 (sud0's barge, the feather), dsg12 / 23 / 36 / 39 / 42.
+6. Not run after this work: the full `checkall` and `CUSTOM=0`, viewcheck on the SE levels; the app on the new scripts;
+   the SDL shader changes (no glslangValidator here: level.frag and gpu.c uncompiled); CrazyTown's re-export and the
+   custom layer after it.
+
+**2026-12-11, fixed:** SE levels came out with no textures: exported to a scratch folder, then copied in; a level names its textures
+relative to the folder it was written to. Always export to the final folder. custom.py now redoes an edit whose textures are missing.

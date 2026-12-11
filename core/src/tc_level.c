@@ -166,6 +166,7 @@ void tc_level_free(tc_level *level) {
     tc_free(level->ways.persos);
     tc_free(level->ways.ways);
     tc_free(level->ways.points);
+    tc_free(level->spots);
     memset(level, 0, sizeof *level);
 }
 
@@ -375,7 +376,7 @@ static void read_cast(tc_cast_data *c, reader *r) {
         e->dead = rd_u8(r);
         e->mechanics = rd_u8(r);
         e->animation = rd_u8(r);
-        e->reinit = rd_u8(r);
+        e->init_type = rd_u8(r);
         e->flags = rd_u8(r);
         e->flags2 = rd_u16(r);
         e->radius2 = rd_f32(r);
@@ -1045,6 +1046,23 @@ tc_result tc_level_load(tc_level *level, const uint8_t *data, size_t size) {
 
     if (chunk_need(&cs, "WAYS", r)) { /* optional: the waypoints and ways (absent: the way primitives do nothing) */
         read_ways(&level->ways, r);
+        if ((e = chunk_end(r)) != TC_OK) goto fail;
+    }
+
+    if (chunk_need(&cs, "SPOT", r)) { /* optional: the restart markers (absent: Ed comes back where he last saved) */
+        n = rd_u16(r);
+        (void)rd_u16(r);
+        level->spots = (tc_level_spot *)rd_array(r, n, sizeof(tc_level_spot), 20);
+        for (i = 0; level->spots && i < n; i++) {
+            tc_level_spot *s = &level->spots[i];
+            s->kind = rd_u16(r);
+            s->sector = rd_u16(r);
+            s->position.x = rd_f32(r);
+            s->position.y = rd_f32(r);
+            s->position.z = rd_f32(r);
+            s->heading = rd_f32(r);
+        }
+        level->spot_count = level->spots ? n : 0;
         if ((e = chunk_end(r)) != TC_OK) goto fail;
     }
 

@@ -1,4 +1,4 @@
-/* The cast's mechanics: card types 0, 4, 6, 7, 10, 12 (docs/ENGINE.md "Moving collision, read", "Walkers", "Perso motion").
+/* The cast's mechanics: card types 0, 4, 6, 7, 9, 10, 12 (docs/ENGINE.md "Moving collision, read", "Walkers", "Perso motion").
  * Read from the exe; the port's choices are marked "port". */
 #include "tc_internal.h"
 #include <string.h>
@@ -147,21 +147,46 @@ static void float_forces(tc_cast_dyn *d, const tc_ai_perso *p, const tc_ai_card 
     }
 }
 
+/* The world as an actor sweeps it: its sector's collide list, itself left out of the perso obstacles, met by its own
+ * collide set's rules (+0x34, +0x35). see_back puts back what it was. */
+typedef struct world_view {
+    const uint8_t *solid;
+    int32_t self, ignore;
+    uint8_t priority;
+    bool meets;
+} world_view;
+
+static world_view see_as(tc_cast *c, const tc_cast_actor *a) {
+    tc_collision *w = c->world;
+    world_view kept = {w->solid, w->self, w->ignore, w->self_priority, w->self_meets};
+    w->solid = c->sectors && a->sector.sector != TC_SECTOR_NONE ? tc_sectors_solid(c->sectors, a->sector.sector) : NULL;
+    w->self = a->entry->id;
+    w->ignore = -1;
+    w->self_priority = a->entry->collide->priority;
+    w->self_meets = a->entry->collide->meets != 0;
+    return kept;
+}
+
+static void see_back(tc_cast *c, world_view kept) {
+    tc_collision *w = c->world;
+    w->solid = kept.solid;
+    w->self = kept.self;
+    w->ignore = kept.ignore;
+    w->self_priority = kept.priority;
+    w->self_meets = kept.meets;
+}
+
 /* MEC_CollideMoveNoTurn_004bedd6 (flags 4, no card) at the end of the type 7 integrator: its own sweep from where it
  * started this step to where its motion took it. The type 7 persos read so far have no ZDM of their own but a collide
  * set of a single sphere at their origin (+0x36; MEC_SweepSphere_0043d480: radius +0x30 / 2): the cavedoc crate.
  * It meets the static world of its sector's collide list and the persos its set allows (+0x34, +0x35). */
 static void own_sweep(tc_cast *c, tc_cast_actor *a, tc_vec3 start, float dt) {
-    tc_collision *w = c->world;
     tc_ai_perso *p = a->ai;
     tc_ai_sphere_set body;
     tc_vec3 v, end = p->position;
-    const uint8_t *solid;
-    int32_t self, ignore;
-    uint8_t prio;
-    bool meets;
-    if (!w || !(a->entry->collide->radius >= 0) || !(dt > 0)) return; /* radius 0: a point's sweep (FUN_004717d0, sud0's
-                                                                     cannon tomato rolling down its corridor) */
+    world_view kept;
+    if (!c->world || !(a->entry->collide->radius >= 0) || !(dt > 0)) return; /* radius 0: a point's sweep (FUN_004717d0,
+                                                                     sud0's cannon tomato rolling down its corridor) */
     if (end.x == start.x && end.y == start.y && end.z == start.z) return;
     memset(&body, 0, sizeof(body));
     body.count = 1;
@@ -169,16 +194,11 @@ static void own_sweep(tc_cast *c, tc_cast_actor *a, tc_vec3 start, float dt) {
     body.spheres[0].point = a->entry->collide->radius > 0 ? 0 : 1;
     body.spheres[0].flags = 1;
     body.spheres[0].rebound = body.spheres[0].grip = 1;
-    solid = w->solid, self = w->self, ignore = w->ignore, prio = w->self_priority, meets = w->self_meets;
-    w->solid = c->sectors && a->sector.sector != TC_SECTOR_NONE ? tc_sectors_solid(c->sectors, a->sector.sector) : NULL;
-    w->self = a->entry->id;
-    w->ignore = -1;
-    w->self_priority = a->entry->collide->priority;
-    w->self_meets = a->entry->collide->meets != 0;
+    kept = see_as(c, a);
     p->position = start;
     v = tc_v3_scale(tc_v3_sub(end, start), 1 / dt);
-    tc_mec_collide_move(&a->dyn->walk, NULL, w, &body, 0, dt, &p->position, &v);
-    w->solid = solid, w->self = self, w->ignore = ignore, w->self_priority = prio, w->self_meets = meets;
+    tc_mec_sphere_move(&a->dyn->walk, c->world, &body, dt, &p->position, &v);
+    see_back(c, kept);
 }
 
 static void float_step(tc_cast *c, tc_cast_actor *a, const tc_ai_card *card, const wanted7 *wanted, float dt) {
@@ -265,13 +285,9 @@ static float walker_turn(const tc_ai_card *card, float rate) {
     return fabsf(rate) > max_turn ? (rate < 0 ? -max_turn : max_turn) : rate;
 }
 
-/* Type 12 (DNM_IntegrateType12_004a9d20), and the port's stand-in for a type 0 / 4 state without a body: it collides
- * only while its report has no ground (MEC_CollideMoveNoTurn_004bedd6 under (report & 3) == 0), and on a grippy ground
- * its forces (FUN_004c3e50: grip >= 1) cancel gravity and the old velocity: a grounded type 12 perso goes where its
- * requests take it, through walls, at its height. Port: it starts grounded (the snapshot's report is not exported:
- * Suzy and the like stand on their floor in the data), so no collision at all. A perf shortcut of the original (NPCs
- * walking without collision tests); kept as read. */
-static void glide_step(tc_cast_actor *a, const tc_ai_card *card, float dt) {
+/* The port's stand-in for a walker's state without a body (types 0, 4, 12): it goes where its requests take it, at its
+ * height, through walls. */
+static void drift_step(tc_cast_actor *a, const tc_ai_card *card, float dt) {
     tc_ai_perso *p = a->ai;
     tc_cast_dyn *d = a->dyn;
     tc_vec3 v = tc_v3(0, 0, 0);
@@ -285,10 +301,34 @@ static void glide_step(tc_cast_actor *a, const tc_ai_card *card, float dt) {
     d->moving = tc_v3_length_sq(v) > 0;
 }
 
+/* Type 12 (DNM_IntegrateType12_004a9d20, tc_mec_glide_step). Until 2026-12-10 every one of them started as grounded and
+ * never collided: cock01's skating guards stayed 0.84 above the ice, too high for their waypoints, and stopped there. */
+static void glide_step(tc_cast *c, tc_cast_actor *a, const tc_ai_card *card, const tc_ai_sphere_set *body, float dt) {
+    tc_ai_perso *p = a->ai;
+    tc_cast_dyn *d = a->dyn;
+    tc_mec_env env = tc_mec_env_default();
+    tc_vec3 wanted = tc_v3(0, 0, 0);
+    world_view kept = see_as(c, a);
+    if (c->sectors && a->sector.sector != TC_SECTOR_NONE) tc_mec_env_at(c->sectors, a->sector.sector, p->position, &env);
+    if (p->motion.detach) d->walk.carrier = -1;
+    tc_mec_walk_carry(&d->walk, c->world, body, &p->heading, dt, &p->position);
+    if (p->motion.turning) p->heading += walker_turn(card, p->motion.turn_speed) * dt;
+    if (p->motion.velocity_set) d->velocity = p->motion.velocity;
+    if (p->motion.stop) d->velocity = tc_v3(0, 0, 0);
+    else wanted = ground_wanted(p, card, dt);
+    tc_mec_glide_step(&d->walk, card, env, c->world, body, p->heading, wanted, dt, &p->position, &d->velocity);
+    see_back(c, kept);
+    p->velocity = d->velocity;
+    p->contacts = tc_mec_walk_contacts(&d->walk) & 0x1F;
+    p->report_high = (d->walk.report | d->walk.report_prev) & TC_MEC_ON_PERSO;
+    p->standing_on = d->walk.carrier > 0 ? d->walk.carrier : 0;
+    d->moving = tc_v3_length_sq(d->velocity) > 0;
+}
+
 /* ---- Types 0 and 4: the walkers (DNM_IntegrateWalk_004aa6af with DNM_RequestWalk_004ae392 on the ground, FUN_004b0f2a
  * in the air), as Ed's (tc_ed_ai.c walk()): its state's ZDM body (CMEC's walker part), riding (tc_mec_walk_carry), the
  * requests or else the animation's root motion, then the collide-and-move of tc_mec_walk_step. Returns false when the
- * state has no body (then glide_step). */
+ * state has no body (then drift_step). */
 static bool walk_step(tc_cast *c, tc_cast_actor *a, const tc_ai_card *card, const tc_ai_sphere_set *body, float dt) {
     tc_ai_perso *p = a->ai;
     const tc_ai_motion *m = &p->motion;
@@ -429,6 +469,117 @@ static void projectile_step(tc_cast *c, tc_cast_actor *a, const tc_ai_card *card
     d->moving = tc_v3_length_sq(v) > 0;
 }
 
+/* ---- Type 9: the rolling stones (DNM_RequestType9_004b239c, DNM_IntegrateType9_004ad386, forces FUN_004c5aa0) ----
+ * Card: +4 mass, +8 diameter, +0x18 the longest substep (1/60 s in the data). Ported 2026-12-10. */
+
+/* FUN_004b6d50: the turn `by` after `rot`, both rotation vectors; of the vectors for the result, the one nearest `rot`
+ * (a full turn more or less), so the frames drawn between two ticks turn the short way. */
+static tc_vec3 turned(tc_vec3 rot, tc_vec3 by) {
+    float a = tc_v3_length(by), b = tc_v3_length(rot), w, s, angle;
+    tc_vec3 u, v, axis;
+    if (!(a > 0)) return rot;
+    u = tc_v3_scale(by, sinf(a / 2) / a);
+    v = b > 0 ? tc_v3_scale(rot, sinf(b / 2) / b) : tc_v3(0, 0, 0);
+    w = cosf(a / 2) * cosf(b / 2) - tc_v3_dot(u, v);
+    axis = tc_v3_add(tc_v3_add(tc_v3_scale(v, cosf(a / 2)), tc_v3_scale(u, cosf(b / 2))), tc_v3_cross(u, v));
+    s = tc_v3_length(axis);
+    if (!(s > 1e-7f)) return tc_v3(0, 0, 0);
+    angle = 2 * atan2f(s, w);
+    axis = tc_v3_scale(axis, 1 / s);
+    angle += 2 * TC_PI * roundf((tc_v3_dot(rot, axis) - angle) / (2 * TC_PI));
+    return tc_v3_scale(axis, angle);
+}
+
+/* FUN_004c5aa0's mode 0x13: its velocity turns towards `target` about up, by `share` of the angle between them. Always
+ * the same way round, as read (the angle comes from acos and has no sign). */
+static void steer_rolling(tc_cast_dyn *d, tc_vec3 at, tc_vec3 target, float share) {
+    float dx = target.x - at.x, dy = target.y - at.y, len = sqrtf(dx * dx + dy * dy);
+    float speed = sqrtf(d->velocity.x * d->velocity.x + d->velocity.y * d->velocity.y), c, z = d->velocity.z;
+    if (!(share > 0) || !(len > 0) || !(speed > 0)) return;
+    c = (dx * d->velocity.x + dy * d->velocity.y) / (len * speed);
+    if (c >= 1) return;
+    d->velocity = local_to_global((c <= -1 ? TC_PI : acosf(c)) * fminf(share, 1), d->velocity);
+    d->velocity.z = z;
+}
+
+/* One substep's new velocity and spin under gravity, the surface it lay on after the last one and `force`
+ * (FUN_004c5aa0, FUN_004c96c8, FUN_004c3c61). On a surface the normal's part of gravity is taken off, and it spins as it
+ * rolls, by the surface's grip: the spin follows the speed, nothing brakes the speed. At rest on flat ground (within
+ * 10 degrees) below a kinetic energy of mass / 4 it stops. */
+static void rolling_forces(const tc_cast_dyn *d, const tc_ai_card *card, float gravity, tc_vec3 force, float h, tc_vec3 *v,
+                           tc_vec3 *spin) {
+    const tc_mec_walk *w = &d->walk;
+    float mass = tc_ai_card_f32(card, 0x04), radius = tc_ai_card_f32(card, 0x08) * 0.5f, diameter = 2 * radius, energy;
+    bool ground = (w->report & (TC_AI_CONTACT_GROUND | TC_AI_CONTACT_SLOPE)) != 0;
+    tc_vec3 pull = tc_v3(0, 0, -gravity), n = ground ? w->ground_normal : w->wall_normal;
+    *v = d->velocity;
+    *spin = d->omega;
+    if (!(mass > 0)) return;
+    if (gravity > 0 && (w->report & 0x1F) != 0) {
+        float grip = fminf(fmaxf(ground ? w->ground_grip : w->wall_grip, 0), 1);
+        pull = tc_v3_sub(pull, tc_v3_scale(n, tc_v3_dot(pull, n)));
+        *v = tc_v3_add(*v, tc_v3_scale(tc_v3_add(pull, tc_v3_scale(force, 1 / mass)), h));
+        *spin = radius > 0 ? tc_v3_scale(tc_v3_cross(n, *v), grip / radius) : tc_v3(0, 0, 0);
+    } else {
+        *v = tc_v3_add(*v, tc_v3_scale(tc_v3_add(pull, tc_v3_scale(force, 1 / mass)), h));
+    }
+    energy = (tc_v3_length_sq(*v) + tc_v3_length_sq(*spin) * diameter * diameter * 0.1f) * 0.5f;
+    if ((w->report & TC_AI_CONTACT_GROUND) != 0 && w->ground_normal.z > 0.98481f && energy < 0.25f)
+        *v = *spin = tc_v3(0, 0, 0);
+}
+
+/* The integrator: substeps of forces, a move by the mean of the old and new velocity, and the collide-and-move of its body
+ * (no card: it slides along what it meets, bouncing only off what throws it up). */
+static void roll_step(tc_cast *c, tc_cast_actor *a, const tc_ai_card *card, const tc_ai_sphere_set *body, float dt) {
+    tc_ai_perso *p = a->ai;
+    const tc_ai_motion *m = &p->motion;
+    const float *pr = m->proposal;
+    tc_cast_dyn *d = a->dyn;
+    tc_vec3 force = tc_v3(0, 0, 0), front;
+    float left = dt, longest = tc_ai_card_f32(card, 0x18);
+    uint32_t before = d->walk.report, bits = 0;
+    tc_mec_env env = tc_mec_env_default();
+    world_view kept = see_as(c, a);
+    uint8_t k;
+    if (m->stop) d->velocity = d->omega = tc_v3(0, 0, 0);
+    if (m->velocity_set) d->velocity = m->velocity;
+    for (k = 0; k < m->mode_count; k++) { /* the last request stands; the others of its card type mean nothing */
+        if (m->modes[k] == 0x13) steer_rolling(d, p->position, tc_v3(pr[1], pr[2], pr[3]), pr[0]);
+        else if (m->modes[k] == 0x15) force = tc_v3(pr[1], pr[2], pr[3]);
+    }
+    if (!(longest > 0)) longest = dt;
+    while (left > 1e-6f) {
+        float h = fminf(left, longest);
+        tc_vec3 v, spin, mean;
+        uint32_t got;
+        if (c->sectors && a->sector.sector != TC_SECTOR_NONE)
+            tc_mec_env_at(c->sectors, a->sector.sector, p->position, &env);
+        rolling_forces(d, card, env.gravity, force, h, &v, &spin);
+        /* as read (FUN_004c5aa0 clears the old spin on a surface): there it is drawn turning at half its spin */
+        d->rot = turned(d->rot, tc_v3_scale(tc_v3_add((d->walk.report & 0x1F) != 0 ? tc_v3(0, 0, 0) : d->omega, spin), h / 2));
+        mean = tc_v3_scale(tc_v3_add(d->velocity, v), 0.5f);
+        got = tc_mec_collide_move(&d->walk, NULL, c->world, body, p->heading, h, &p->position, &mean);
+        d->velocity = got != 0 ? mean : v; /* what it met changed its velocity */
+        d->omega = spin;
+        bits |= got;
+        force = tc_v3(0, 0, 0); /* for the first substep only (the request is cleared with it) */
+        left -= longest;
+    }
+    see_back(c, kept);
+    d->walk.report_prev = before;
+    d->walk.report = bits; /* the contacts of all the substeps: what its AI sees, and the next step's surface */
+    front = tc_v3_rotate(d->rot, tc_v3(0, -1, 0));
+    if (front.x != 0 || front.y != 0) p->heading = atan2f(front.x, -front.y);
+    d->tilted = true;
+    p->velocity = d->velocity;
+    p->contacts = tc_mec_walk_contacts(&d->walk) & 0x1F;
+    p->report_high = (d->walk.report | d->walk.report_prev) & TC_MEC_ON_PERSO;
+    p->ground_material = d->walk.ground_own;
+    p->wall_material = d->walk.wall_own;
+    p->ground_kind = d->walk.ground_kind, p->wall_kind = d->walk.wall_kind, p->perso_kind = d->walk.other_kind;
+    d->moving = tc_v3_length_sq(d->velocity) > 0;
+}
+
 /* The card types the cast had no integrator of its own for, and Ed's mechanics have (tc_mec_perso.c: 1 swimming, 2 skiing,
  * 5 flight, 8 the kinematic, 11 hanging): the shared step, on its state's ZDM body (CMEC's walker part; none: false, it
  * turns in place as before), in its own sector's collision, with itself left out of the perso obstacles as walk_step
@@ -438,10 +589,7 @@ static bool shared_step(tc_cast *c, tc_cast_actor *a, const tc_ai_card *card, fl
     tc_ai_perso *p = a->ai;
     tc_cast_dyn *d = a->dyn;
     tc_collision *w = c->world;
-    const uint8_t *solid;
-    int32_t self, ignore;
-    uint8_t prio;
-    bool meets;
+    world_view kept;
     tc_mec_perso x;
     if (!w || !k->body || p->state >= k->state_count || k->body[p->state] == 0xFFFF) return false;
     if (!a->has_body) {
@@ -452,12 +600,7 @@ static bool shared_step(tc_cast *c, tc_cast_actor *a, const tc_ai_card *card, fl
     a->body->position = p->position;
     a->body->heading = p->heading;
     a->body->velocity = d->velocity;
-    solid = w->solid, self = w->self, ignore = w->ignore, prio = w->self_priority, meets = w->self_meets;
-    w->solid = c->sectors && a->sector.sector != TC_SECTOR_NONE ? tc_sectors_solid(c->sectors, a->sector.sector) : NULL;
-    w->self = a->entry->id;
-    w->ignore = -1;
-    w->self_priority = a->entry->collide->priority;
-    w->self_meets = a->entry->collide->meets != 0;
+    kept = see_as(c, a);
     d->env = tc_mec_env_default();
     d->env_depth = c->sectors && a->sector.sector != TC_SECTOR_NONE
                        ? tc_mec_env_at(c->sectors, a->sector.sector, p->position, &d->env) : 0;
@@ -471,7 +614,7 @@ static bool shared_step(tc_cast *c, tc_cast_actor *a, const tc_ai_card *card, fl
     x.sectors = c->sectors;
     x.sector = a->sector.sector;
     tc_mec_perso_step(&x, dt);
-    w->solid = solid, w->self = self, w->ignore = ignore, w->self_priority = prio, w->self_meets = meets;
+    see_back(c, kept);
     p->position = a->body->position;
     p->heading = a->body->heading;
     d->velocity = p->velocity = a->body->velocity;
@@ -490,6 +633,10 @@ static bool card_step(tc_cast *c, tc_cast_actor *a, const tc_ai_card *card, cons
     const tc_ai_motion *m = &p->motion;
     tc_cast_dyn *d = a->dyn;
     uint8_t k;
+    if (d->card_type == 9 && card->type != 9) { /* DNM_CardTypeInit_004a7459: of a stone's turn, the part about up */
+        p->heading = d->rot.z;
+        d->tilted = false;
+    }
     if (m->heading_set) p->heading = m->heading; /* mode 5, on any card: the angle at once (the type's own rate is angle / dt) */
     if (card->type == 10) {
         d->card_type = 10;
@@ -503,12 +650,24 @@ static bool card_step(tc_cast *c, tc_cast_actor *a, const tc_ai_card *card, cons
                 tc_mec_walk_reset(&d->walk), d->velocity = tc_v3(0, 0, 0);
             d->card_type = card->type;
         }
-        if (card->type == 12 || !walk_step(c, a, card, body, dt)) glide_step(a, card, dt);
+        if (card->type == 12 && c->world && body) glide_step(c, a, card, body, dt);
+        else if (card->type == 12 || !walk_step(c, a, card, body, dt)) drift_step(a, card, dt);
         p->mech_moving = d->moving;
         return true;
     }
     if ((card->type == 1 || card->type == 2 || card->type == 5 || card->type == 8 || card->type == 11) &&
         shared_step(c, a, card, dt)) {
+        p->mech_moving = d->moving;
+        return true;
+    }
+    if (card->type == 9 && c->world && body) {
+        if (d->card_type != 9) { /* DNM_CardTypeInit_004a7459: upright as it stands, on with the velocity it has */
+            tc_mec_walk_reset(&d->walk);
+            d->omega = tc_v3(0, 0, 0);
+            d->rot = tc_v3(0, 0, p->heading);
+            d->card_type = 9;
+        }
+        roll_step(c, a, card, body, dt);
         p->mech_moving = d->moving;
         return true;
     }
@@ -554,7 +713,10 @@ bool tc_cast_mechanics(tc_cast *c, tc_cast_actor *a, float dt) {
     tc_ai_perso *p = a->ai;
     tc_ai_sphere_set own;
     uint16_t ci;
-    if (!f->cards || p->state >= f->state_count || (ci = f->cards[p->state]) == 0xFFFF) return false;
+    if (!f->cards || p->state >= f->state_count || (ci = f->cards[p->state]) == 0xFFFF) {
+        if (p->motion.stop) a->dyn->velocity = a->dyn->omega = tc_v3(0, 0, 0); /* PROC 34 writes the speeds themselves */
+        return false;
+    }
     if (k->radius >= 0) {
         /* its collide set sweeps one sphere at its origin whatever the state (+0x36: GAM_00431720, FUN_0043d480; radius
          * +0x30 / 2, a point at 0), not the family's ZDM: a body is the perso's own, not its family's. sud0's cannon,

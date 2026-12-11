@@ -1,0 +1,55 @@
+# North Plain's last stretch, as played but for his health (the mines and tornados on the way are not avoided here): Ed
+# steps on the flying coin ARG_Piece01 and steers it by shooting the magnetic targets along the canyon, each one in reach
+# from the stop before it, eleven in all, to the ledge at its end.
+north value 0 90  run 0.5
+place 133.5 193.65 -54  run 2  tap action  run 1.5  firstperson
+hp ed 5  sight KEV_CibleAimantLaVieApresDebut 0 0 0  run 0.6  hold shoot  frames 3  release shoot  run 1.2
+expect KEV_CibleAimantLaVieApresDebut b 2 2 hit
+until ARG_Piece01 1 40  run 1
+expect ARG_Piece01 d 0 1 Ed_still_on_the_coin
+hp ed 5  sight KEV_CibleAimantLaVieHelicon 0 0 0  run 0.6  hold shoot  frames 3  release shoot  run 1.2
+expect KEV_CibleAimantLaVieHelicon b 2 2 hit
+until ARG_Piece01 1 40  run 1
+expect ARG_Piece01 d 0 1 Ed_still_on_the_coin
+hp ed 5  sight KEV_CibleAimantLaVieHeliconGaMoi 0 0 0  run 0.6  hold shoot  frames 3  release shoot  run 1.2
+expect KEV_CibleAimantLaVieHeliconGaMoi b 2 2 hit
+until ARG_Piece01 1 40  run 1
+expect ARG_Piece01 d 0 1 Ed_still_on_the_coin
+hp ed 5  sight KEV_Actor4 0 0 0  run 0.6  hold shoot  frames 3  release shoot  run 1.2
+expect KEV_Actor4 b 2 2 hit
+until ARG_Piece01 1 40  run 1
+expect ARG_Piece01 d 0 1 Ed_still_on_the_coin
+hp ed 5  sight KEV_CibleAimantLaVieLeCoinVraie 0 0 0  run 0.6  hold shoot  frames 3  release shoot  run 1.2
+expect KEV_CibleAimantLaVieLeCoinVraie b 2 2 hit
+until ARG_Piece01 1 40  run 1
+expect ARG_Piece01 d 0 1 Ed_still_on_the_coin
+hp ed 5  sight KEV_CibleAimantLaVieMonVert 0 0 0  run 0.6  hold shoot  frames 3  release shoot  run 1.2
+expect KEV_CibleAimantLaVieMonVert b 2 2 hit
+until ARG_Piece01 1 40  run 1
+expect ARG_Piece01 d 0 1 Ed_still_on_the_coin
+hp ed 5  sight KEV_CibleAimantLaVieMur_1 0 0 0  run 0.6  hold shoot  frames 3  release shoot  run 1.2
+expect KEV_CibleAimantLaVieMur_1 b 2 2 hit
+until ARG_Piece01 1 40  run 1
+expect ARG_Piece01 d 0 1 Ed_still_on_the_coin
+hp ed 5  sight KEV_CibleAimantLaVieMur_2 0 0 0  run 0.6  hold shoot  frames 3  release shoot  run 1.2
+expect KEV_CibleAimantLaVieMur_2 b 2 2 hit
+until ARG_Piece01 1 40  run 1
+expect ARG_Piece01 d 0 1 Ed_still_on_the_coin
+hp ed 5  sight KEV_CibleAimantLaVieMur_3 0 0 0  run 0.6  hold shoot  frames 3  release shoot  run 1.2
+expect KEV_CibleAimantLaVieMur_3 b 2 2 hit
+run 14   # it rests against the rock here, short of the point its script wants (docs/BUGS.md): the next shot moves it on
+expect ARG_Piece01 d 0 1 Ed_still_on_the_coin
+hp ed 5  sight KEV_CibleAimantLaViePresqueDerniere 0 0 0  run 0.6  hold shoot  frames 3  release shoot  run 1.2
+expect KEV_CibleAimantLaViePresqueDerniere b 2 2 hit
+run 14   # it rests against the rock here, short of the point its script wants (docs/BUGS.md): the next shot moves it on
+expect ARG_Piece01 d 0 1 Ed_still_on_the_coin
+hp ed 5  sight KEV_CibleAimantLaVieVraimentDerniere 0 0 0  run 0.6  hold shoot  frames 3  release shoot  run 1.2
+expect KEV_CibleAimantLaVieVraimentDerniere b 2 2 hit
+until ARG_Piece01 1 40  run 1
+expect ARG_Piece01 d 0 1 Ed_still_on_the_coin
+expect ARG_Piece01 x 18 21 at_the_last_stop
+expect ARG_Piece01 y 83 86 at_the_last_stop
+firstperson  sight off 0 0 0  tap action  run 2  hp ed 5          # the blowpipe away, and off it: he catches the ledge
+aim JFR_cuthelicofin1  run 0.2  hold forward  run 0.15  hold jump  run 0.55  release jump  run 0.35  free  run 0.5
+hold forward  run 0.3  tap jump  run 2  free  aim off  run 1
+expect ed z -52 -51.5 up_on_the_ledge

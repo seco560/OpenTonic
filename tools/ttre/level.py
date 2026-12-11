@@ -101,6 +101,21 @@ SCROLL_RATE = 60.0  # engine time unit = 1/60 s (frame delta = timer ms * 0.06; 
 # +0x54, scroll_on +0x5C, flipbook +0x64 / +0x68 / +0x6C (GLI_xRefreshAnimatedTexture, retail's FUN_004457d0 with every
 # field that much lower; docs/SE.md "Moving textures").
 SE_VM_SHIFT = 0xC
+# The mechanics ID cards (State +0x30; LevelData.mechanics_card): bytes per type, its type word included (constructor
+# MEC_hidcard_004b7d04).
+CARD_SIZES = {0: 0x40, 1: 0x48, 2: 0x50, 3: 0x10, 4: 0x40, 5: 0x50, 6: 0x40, 7: 0x28, 8: 8, 9: 0x1C, 10: 0x14,
+              11: 0x34, 12: 0x18}
+# The Special Edition's: {its type: (retail's, for each retail word after the type the SE word it is, 0: none, so 0)}.
+# The walkers (0, 4, 6) hold their integer flag before the six slope limits, not last, and eight words more; 0x34 (how far
+# the feet snap down) and 0x38 (the share of gravity) are its words 20 and 22: 0.4 / 1 and 1, as retail's for the same
+# persos. The platforms (7) end in damping 630 and stiffness 981 as retail's, three words later, with a 0 where the gravity
+# factor is. Ed's flight (5) is two words shorter. 9..12 and 14 are retail's 8..11 and 12; its 13 (sud0's sud_pf alone)
+# has no counterpart.
+_SE_WALKER = (1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 20, 22, 7)
+SE_CARDS = {0: (0, _SE_WALKER), 1: (1, tuple(range(1, 18))), 2: (2, tuple(range(1, 20))), 3: (3, (1, 2, 3)),
+            4: (4, _SE_WALKER), 5: (5, tuple(range(1, 18)) + (0, 0)), 6: (6, _SE_WALKER),
+            7: (7, (1, 2, 3, 4, 5, 6, 7, 11, 12)), 9: (8, (1,)), 10: (9, tuple(range(1, 7))), 11: (10, (1, 2, 3, 4)),
+            12: (11, tuple(range(1, 13))), 14: (12, (1, 2, 3, 4, 5))}
 
 
 @dataclass(eq=False)
@@ -1048,11 +1063,9 @@ class LevelData:
         geo_prims (the perso's axes). The exe's sweeps meet them with the mover's ZDM spheres at the perso's own matrix
         (FUN_0043c640 -> FUN_0043c7d0: GAM_ZdxStuff_004207f0 returns the mover's ZDM set, so this "ZDR against ZDR" pass
         runs for Ed too), with no priority test. Zones whose collide material has flag 0x10 never take part
-        (GAM_ZdxStuff_0041fa50) and are left out. None: no zones (or the Special Edition: its collide set is not read).
+        (GAM_ZdxStuff_0041fa50) and are left out. None: no zones.
         Only the first 32 zones (the data has at most 1 or 2 per perso)."""
         lv, un = self.lv, self.un
-        if self.se:
-            return None
         if GATES_OPEN and self.perso_names(loc)[2] in STORY_GATE_PERSOS.get(lv.name.lower(), ()):
             return None
         cs = lv.ptr(loc, 0x14)
@@ -1086,6 +1099,22 @@ class LevelData:
         index = {s: i for i, s in enumerate(states)}
         initial = masks[index[cur]] if cur in index else (1 << 32) - 1
         return zones, masks, initial
+
+    def mechanics_card(self, loc):
+        """A state's mechanics ID card (State +0x30) as retail lays it out: (type, its words after the type), or None.
+        The Special Edition's (read 2026-12-11 from the cards: their heap headers give the sizes, and the same families'
+        cards hold the same numbers in both games): SE_CARDS."""
+        if not loc:
+            return None
+        typ, = self.un('I', loc)
+        if self.se:
+            if typ not in SE_CARDS:
+                return None
+            typ, fields = SE_CARDS[typ]
+            return typ, tuple(self.un('I', loc, 4 * k)[0] if k else 0 for k in fields)
+        if typ not in CARD_SIZES:
+            return None
+        return typ, self.un(f'{CARD_SIZES[typ] // 4 - 1}I', loc, 4)
 
     def collide_tail(self, cs):
         """A collide set's fields past its eight lists (+0x00..+0x1C: ZDD, ZDE, ZDM, ZDR and their activations, the
@@ -1422,15 +1451,15 @@ class LevelData:
           0x8c1744  the world perso's SuperObject (World; the main loop hands it to 0x42ea30 every frame)
         Nodes of the last two are {SuperObject, next, prev, list} (the first list's are laid out otherwise). The block sits at a fixed place after the perso-in-fix records
         (gpt + 0x4db4 - 0x24 with 3 of them: all 21 levels). Returns (always [perso loc], first [perso loc], world
-        perso loc or None); empty when a list's walk does not give its count (a layout this reader does not know)."""
+        perso loc or None); empty when a list's walk does not give its count (a layout this reader does not know).
+        The Special Edition's .gpt (10732 bytes, the same places on its 11 levels; found 2026-12-11 by walking them: each
+        node's perso is a level perso, each count is met) has two such lists: +0x2930 the cameras (StdCamer, then the
+        level's own) and +0x2954 World, the cheat reader and some persos of the level, the last node the world perso (so
+        World is on it twice on some levels). Both are read as always awake; it has no run-first list."""
         lv, g = self.lv, self.lv.gpt
-        if self.se:  # the SE's .gpt is laid out otherwise (outro: 10732 bytes, the block would lie past its end): not read
-            self.warnings.append('engine lists: the Special Edition .gpt layout is not read')
-            return [], [], None
         base = 4 + 0x60 * len(self.perso_in_fix) + 0x4c90 - 0x24
         out = []
-        for k in (1, 2):
-            o = base + 12 * k
+        for k, o in ((1, 0x2930), (2, 0x2954)) if self.se else ((1, base + 12), (2, base + 24)):
             n, = self.un('I', (g, o + 8))
             node, locs = lv.ptr((g, o)), []
             while node and len(locs) <= n:
@@ -1441,6 +1470,8 @@ class LevelData:
                 self.warnings.append(f'engine list {k}: walked {len(locs)}, count {n}')
                 return [], [], None
             out.append(locs)
+        if self.se:
+            return list(dict.fromkeys(out[0] + out[1])), [], out[1][-1]
         so = lv.ptr((g, base + 36))
         return out[0], out[1], lv.ptr(so, 4) if so else None
 
@@ -1648,21 +1679,21 @@ class LevelData:
         """The engine's spawnable persos: templates the scripts instance at run time (META 11
         Action_ExecuteActionAndGenerateObject: Ed's bees; the guards' shots, explosions, impacts, generated pickups;
         GAM_Always_004259a0). The gpt list after num_always: {head, tail, n} of {next, prev, list, u32 count, ptr perso}.
-        Perso objects (world: identity), in list order. The Special Edition's: none (not read). Cached."""
+        Perso objects (world: identity), in list order. The Special Edition's list is at the same place (2026-12-11: every
+        perso its META 11 nodes instance is on it, on every level). Cached."""
         if getattr(self, '_spawnables', None) is not None:
             return self._spawnables
         out = []
-        if not self.se:
-            lv, un, g = self.lv, self.un, self.lv.gpt
-            n, = un('I', (g, 0))
-            node = lv.ptr((g, 4 + 0x60 * n + 20))
-            seen = {p.loc for p in self.persos()}
-            while node and len(out) < 64:
-                loc = lv.ptr(node, 0x10)
-                if loc and loc not in seen:
-                    seen.add(loc)
-                    out.append(self.read_perso(loc, IDENTITY))
-                node = lv.ptr(node)
+        lv, un, g = self.lv, self.un, self.lv.gpt
+        n, = un('I', (g, 0))
+        node = lv.ptr((g, 4 + 0x60 * n + 20))
+        seen = {p.loc for p in self.persos()}
+        while node and len(out) < 64:
+            loc = lv.ptr(node, 0x10)
+            if loc and loc not in seen:
+                seen.add(loc)
+                out.append(self.read_perso(loc, IDENTITY))
+            node = lv.ptr(node)
         self._spawnables = out
         return out
 

@@ -22,8 +22,8 @@ arrival spot is read from there.
 Port choices (all ours): 1 unit = Ed's metre (he is 2.2 tall, jumps ~2.8; STEP_RISE for what he walks up); a
 height field 2.5 apart for the ground, river and cliffs; the walls, roofs and props as prisms; light baked per vertex
 from a low sun in the south-west (the sky texture's glow is turned to face it); the sky a dome drawn round the camera
-(TCX_FLAG_ROUND_CAMERA, as the SSX courses'); the cut-out textures (the "NZ" ones, extracted without alpha) keyed on
-black (how the Special Edition cuts them out is not read).
+(TCX_FLAG_ROUND_CAMERA, as the SSX courses'); the cut-out textures (KEYED, of the "NZ" ones) keyed on
+black, a little wider than the Special Edition does (gf.color_keyed); the other "NZ" ones are planks here, drawn whole.
 """
 import hashlib
 import math
@@ -240,8 +240,10 @@ class Builder:
         if name not in self.copied:
             src, dst = os.path.join(self.src, name + '.png'), os.path.join(self.tex_dir, name.replace(' ', '_') + '.png')
             w, h, px = read_png(src)
+            px = bytearray(px)
+            if name.upper().endswith('NZ'):
+                px[3::4] = b'\xff' * (w * h)
             if name in KEYED:
-                px = bytearray(px)
                 for i in range(0, len(px), 4):
                     if px[i] + px[i + 1] + px[i + 2] < 40:
                         px[i + 3] = 0

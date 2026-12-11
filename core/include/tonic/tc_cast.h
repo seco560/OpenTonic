@@ -123,7 +123,7 @@ typedef struct tc_cast {
     tc_cast_entry main_entry;
     tc_cast_collide main_collide; /* main_entry's: his collide set's priority and +0x35 (PCOL), no bodies (his model's) */
     uint8_t *alias_saved;        /* the fix Ed's dsgvars at the level's start, where he stands for the main actor (the ski
-                                    levels): his player-saved ones go back to these at a restart (tc_cast_respawn) */
+                                    levels): his player-saved ones go back to these at a restart (tc_cast_restart) */
     uint32_t alias_saved_size;
     tc_ai_globals globals;
     uint16_t sounds_out[TC_AI_MAX_SOUNDS]; /* this step's sound events (global indices) */
@@ -260,12 +260,14 @@ tc_cast_actor *tc_cast_character(const tc_cast *c);
 /* Whether the main character at `at` is where Action talks to the speaker a (TC_CAST_TALK): within TC_CAST_TALK_REACH
  * along the ground and TC_CAST_TALK_RISE in height of it, or, in a hint scene, of the arrival place. */
 bool tc_cast_talk_reach(const tc_cast *c, const tc_cast_actor *a, tc_vec3 at);
-/* After the main actor's death (or the ski levels' retry) and the port's respawn: the original initialises the map
- * again (GameAction0), so its level logic starts over. Port: the undrawn persos that started active start again, with
- * their level-saved variables as they are (the start text, World and its race clock, the finish gates, the pit markers
- * that fire once and RemovePerso themselves); drawn ones (the pickups, the characters) stay as they are. Before
- * 2026-11-13 only those that were out came back, and after a retry the start text and the clock did not. */
-void tc_cast_respawn(tc_cast *c);
+/* A restart of the level (GAM_Initeng_0040ec50 / 0040ea30: engine state 9 after a death or the ski levels' retry, 0x1B on
+ * a change of sub-map): every perso from its start but those removed for good, the moved sectors back; the host restarts
+ * the main actor (tc_ed_ai_restart). docs/ENGINE.md "Restarts". Until 2026-12-10 only the undrawn ones came back, and a
+ * change of sub-map restarted nothing. */
+void tc_cast_restart(tc_cast *c);
+/* GAM_00423e80: the markers (tc_level.spots) nearest to the main actor, in his sector `sector` (and, with one of the two
+ * missing there, the sectors awake from it), become the checkpoint. Without both it stays as it was. */
+void tc_cast_pick_checkpoint(tc_cast *c, const tc_sectors *s, uint16_t sector, tc_vec3 at, float heading);
 /* The level's saved values (tc_ai_dsgvar.save & TC_AI_DSG_SAVE_LEVEL: a pickup's "still here"): the exe writes them to
  * the level's own file on the way out of a level and reads them on the way in. Port: kept in memory for the run.
  * tc_cast_level_save on the way out (the actors' current values); an actor's start takes them back; a new run clears. */

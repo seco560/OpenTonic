@@ -33,6 +33,18 @@ static bool behaviour_shoots(const tc_ai_model *m, uint32_t b) {
     return false;
 }
 
+/* Whether the HUD draws the game's own gunsight now: the glyph of FontFix3D that Ed's aim (B29) puts in a text slot.
+ * Ed is in B29 in first person since 2026-12-10 (tc_game.c aim_button), so both were drawn, one over the other. */
+static bool game_shows_gunsight(const tc_game *g) {
+    uint8_t font = g->hud.loaded && g->has_cast ? tc_hud_font_rank(&g->hud, "FontFix3D") : 0xFF;
+    uint32_t k;
+    for (k = 0; font != 0xFF && k < TC_AI_HUD_SLOTS; k++) {
+        const tc_ai_hud_slot *s = &g->cast.globals.hud[k];
+        if (s->active && s->kind == TC_AI_HUD_STRING && s->font == font && s->owner == g->main.driver.ai.self_id) return true;
+    }
+    return false;
+}
+
 bool tc_viewer_crosshair(const tc_viewer *v, float aspect, tc_view_overlay *out) {
     const tc_ai_perso *a;
     float h = TC_VIEWER_CROSSHAIR_SIZE * 0.5f, w = aspect > 0 ? h / aspect : h;
@@ -43,6 +55,7 @@ bool tc_viewer_crosshair(const tc_viewer *v, float aspect, tc_view_overlay *out)
         return false;
     a = &v->game->main.driver.ai;
     if (a->normal.behaviour == 0xFFFF || !behaviour_shoots(a->model, a->normal.behaviour)) return false;
+    if (game_shows_gunsight(v->game)) return false;
     out->kind = TC_VO_SPRITE;
     out->texture = v->crosshair_effect;
     out->corners[0][0] = 0.5f - w, out->corners[0][1] = 0.5f - h;

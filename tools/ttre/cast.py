@@ -34,12 +34,13 @@ CAST: u16 main_actor (the player's perso id: level perso k + 1, as perso nodes; 
                 object shown (0xFFFF none) } }
   n_cast x {
     u16 perso id, u16 PRSO index (0xFFFF: not drawn), u16 family, u16 sector (0xFFFF none),
-    u16 initial state, u8 hit points, u8 max, u8 active, u8 dead, u8 mechanics, u8 animation, u8 re-init,
+    u16 initial state, u8 hit points, u8 max, u8 active, u8 dead, u8 mechanics, u8 animation, u8 init type
+      (std game +0x20: 1 starts again when removed; 0-2 start again on a restart even when removed, 3 and 4 only if not),
     u8 flags (1: may force the main actor, every retail perso but KEPT_OFF_MAIN's; 2: a save point, SAVE_POINTS; 4: on the engine's
       always-awake list, 8: on its run-first list: LevelData.engine_lists; 16: a scene's actor, SCENE; 32: TABLES;
       64: a spawnable template, SPAWN, out until instanced),
     u16 flags2 (1: a portal or level changer the cast runs, MOVES_MAIN: portal_ids, level_changer_ids; 2: a camera
-      director, DIRECTOR), f32 radius2 (raw
+      director, DIRECTOR; 4: it has dynamics, DYNAMICS), f32 radius2 (raw
       +0x2C), f32 world[12] (row-major 3x4),
     u16 n_zones, u16 0, [n_zones > 0: f32 inverse world[12]], n_zones x { u16 k (1-based ZDD zone of COND_13(Me, k, ..)),
       u16 n_prims, n_prims x { u32 kind (7 sphere: a centre, b.x radius; 8 box: a min, b max), f32 a[3], f32 b[3] } },
@@ -50,7 +51,7 @@ does not use come after the others, with channel 0xFFFF (the baked loop never dr
 """
 import struct
 
-from . import ai
+from . import ai, se_ed
 
 # Since 2026-11-13 the camera directors (GenD_Cam) run: they pick the camera's shots (docs/CAMERA.md "The directors'
 # shots"). 'Camera': the fix camera's family (carota's IVP_Cam_Fixe, a level perso of it, writes nothing).
@@ -94,23 +95,21 @@ PROMPT_ANY_BUTTON = {'HEG_ExpliqueBonusThermo'}  # the model of sud0's YAS_Expli
 # choice, Ed comes back where he stood when the last one fired, after dying (core tc_ed_ai; flag 2).
 SAVE_POINTS = {'DFM_Save'}
 HANDLED_PROCS = {6, 7, 8, 29, 283}
-# The Special Edition levels whose persos run their own scripts (translated to retail numbering, ai.se_translate),
-# read one by one (docs/SE.md "The outro"). Elsewhere the SE persos stay props. On these: no SE perso may force or
-# write the retail Ed (its behaviour references are SE Ed's numbering), PROC 6 is a plain DeactivatePerso (no skier
-# start there), and the cast is a scene: its removals and deactivations take wherever Ed is (TC_CAST_SCENE, no removal
-# guard: the outro's relay of characters, each taking itself out after its turn).
-SE_CAST_LEVELS = {'outro'}
+# The Special Edition's persos run their own scripts too, on all its levels (since 2026-12-11; from 2026-11-05 the
+# outro's and the items only), translated to retail's numbering (ai.se_translate), with what they say of SE Ed turned into
+# the retail Ed's (se_ed.py; docs/SE.md "The level persos run"). PROC 6 is a plain DeactivatePerso there.
+# The outro is a scene: its removals and deactivations take wherever Ed is (TC_CAST_SCENE, no removal guard: its relay of
+# characters, each taking itself out after its turn), and nobody there forces or writes him.
+SE_SCENES = {'outro'}
+# Totalski: SE Ed skis by his own behaviours (B52, R24); here the skier takes over by place (se.mode_zones), so its
+# persos run but do not touch the main actor, whose behaviours are not the ones se_ed.py numbers.
+SE_HANDS_OFF = {'totalski'}
 SE_HANDLED_PROCS = {7, 8, 29, 283}
-# On the other SE levels only the items run (docs/SE.md "Pickups"), with World, which counts them: the silver icons
-# (gen_icon_argen, World's dsg1 towards its dsg0 = 10: +1 max hit points), the gold (gen_icon_or: refills Ed) and red
-# ones (gen_icon3: + 1 hit point), the beehives (gen_ruche_j) and Doc's machine parts (doc_*: the inventory), the save
-# points (SE_SAVE_MODELS).
-SE_ITEM_FAMILIES = {'gen_icon_argen', 'gen_icon_or', 'gen_icon3', 'gen_ruche_j', 'doc_domino', 'doc_elicon', 'doc_pig',
-                    'doc_plum', 'doc_ressor', 'doc_kyou', 'World'}
 SE_SAVE_MODELS = {'ARG_Sauvegarde', 'JOB_Sauvegarde', 'POC_POC'}  # genplainenord: Proc_SaveGame within dsg0, then out
 SCENE = 16  # entry flag: core tc_level.h TC_CAST_SCENE
 MOVES_MAIN = 1  # entry flags2 (the u16 after flags): a portal or level changer (portal_ids, level_changer_ids); core
                 # TC_CAST2_MOVES_MAIN
+DYNAMICS = 4  # entry flags2: it has dynamics (_has_dynamics): the engine moves and places it; core TC_CAST2_DYNAMICS
 DIRECTOR = 2  # entry flags2: a camera director (GenD_Cam: it picks the camera's shots); core TC_CAST2_DIRECTOR
 TALK = 128  # entry flag (TC_CAST_TALK): a hint scene's speaker: asleep until Ed talks to it
 # The hint scenes (docs/ENGINE.md "Walkable scenes"): a level of one speaker who tells the scene's own Ed a hint, then hands
@@ -231,10 +230,6 @@ def select(d):
             if a is not None and a.behaviours:
                 out.append((p.loc, k + 1, a))
                 continue
-        if d.se and d.lv.name.lower() not in SE_CAST_LEVELS and names[0] not in SE_ITEM_FAMILIES \
-                and names[1] not in SE_SAVE_MODELS:
-            skipped['special edition: not an item'] = skipped.get('special edition: not an item', 0) + 1
-            continue
         try:
             a = ai.AI(d, p.loc)
         except Exception:
@@ -513,10 +508,22 @@ def zones(d, loc, a, named=(), all_zones=True):
 SE_ID_BASE = 0x2000
 
 
-def chunk(d, cast, prso_index, family_cache, donor_head=None):
+def se_numbers(d, retail_ed=None):
+    """{perso location: id} of a Special Edition level: SE_ID_BASE + k + 1, the spawnables after the level's persos; what
+    the retail Ed's scripts generate (his bee, his splash) has the id they name it by (retail_ed: se_ed.RetailEd)."""
+    persos = d.persos()
+    out = {p.loc: SE_ID_BASE + k + 1 for k, p in enumerate(persos)}
+    generated = retail_ed.generated if retail_ed else {}
+    for j, t in enumerate(d.spawnables()):
+        out[t.loc] = generated.get(d.perso_names(t.loc)[2], SE_ID_BASE + len(persos) + 1 + j)
+    return out
+
+
+def chunk(d, cast, prso_index, family_cache, donor_head=None, retail_ed=None):
     """The CAST chunk's body, and a listing (lines). cast: select()'s list; prso_index: {perso location: PRSO index};
     family_cache: {family location: (keys, anims)} as load_cast_objects used them. donor_head: the first 8 bytes of a
-    donor's CAST (se.donor_cast: the skier's main actor and alias, in the donor's numbering) for an SE level."""
+    donor's CAST (se.donor_cast: the skier's main actor and alias, in the donor's numbering) for an SE level, retail_ed
+    the Ed it borrows (se_ed.RetailEd)."""
     lv = d.lv
     behaviours = {}
     player = d.player()
@@ -534,10 +541,9 @@ def chunk(d, cast, prso_index, family_cache, donor_head=None):
     persos = d.persos()
     spawn_locs = {t.loc for t in d.spawnables()}
     by_loc = {p.loc: p for p in persos + d.spawnables()}
-    base = SE_ID_BASE if d.se else 0
-    idx_of = {p.loc: base + k + 1 for k, p in enumerate(persos)} if d.se else dict(d.perso_ids())
-    # the SE: the retail donor Ed stands in SE Ed's place (none of whose behaviours resolve: they are SE Ed's, no SE perso
-    # forces him); SE Ed's references are the main actor's: his own number, or the donor's (the skier's) with donor_head
+    idx_of = se_numbers(d, retail_ed) if d.se else dict(d.perso_ids())
+    # the SE: the retail donor Ed stands in SE Ed's place, whose behaviours, dsgvars and buttons become his (se_ed.py);
+    # SE Ed's references are the main actor's: his own number, or the donor's (the skier's) with donor_head
     main_loc = d.perso_in_fix[0][0] if d.se and d.perso_in_fix else player
     main = idx_of.get(main_loc, 0)
     donor_alias = 0
@@ -545,8 +551,12 @@ def chunk(d, cast, prso_index, family_cache, donor_head=None):
         main, _, _, donor_alias = struct.unpack_from('<4H', donor_head)
     if d.se and main_loc:
         idx_of[main_loc] = main
-    # the World keyword's perso: the engine's world perso (gpt -> 0x8c1744, LevelData.engine_lists), else (the SE's
-    # .gpt is not read) the level's World family perso
+    reader = None
+    if retail_ed and d.lv.name.lower() not in SE_SCENES | SE_HANDS_OFF:
+        reader = se_ed.Reader(d, retail_ed)
+        behaviours.update(reader.behaviours)
+    # the World keyword's perso: the engine's world perso (gpt -> 0x8c1744, LevelData.engine_lists), else the level's
+    # World family perso
     world_loc = d.engine_lists()[2]
     world_id = idx_of.get(world_loc) or next((idx_of[p.loc] for p in persos if d.perso_names(p.loc)[0] == 'World'), 0)
     main_ai = ai.AI(d, player) if player else None
@@ -575,7 +585,7 @@ def chunk(d, cast, prso_index, family_cache, donor_head=None):
             row = []
             for st in a.states:  # State +0x30, as ai.export's STAT rows
                 c = lv.ptr(st, 0x30)
-                row.append(cards.setdefault(c, len(cards)) if c and d.un('I', c)[0] in ai.CARD_SIZES else 0xFFFF)
+                row.append(cards.setdefault(c, len(cards)) if d.mechanics_card(c) else 0xFFFF)
             fam_cards.append(row)
             fam_roots.append(roots_block(d, a.states, keys))
         cb = collide_block(d, loc, len(a.states))  # its own (2026-11-19: no perso stands for its family's)
@@ -590,13 +600,18 @@ def chunk(d, cast, prso_index, family_cache, donor_head=None):
         for n in a.nodes():  # the level's own sounds (sfx.level_snd): resolved here, by the node's address
             if n.type == 34 and n.loc and not d.se:
                 n.event = sound_at(sounds, n.loc, n.param)
+        if reader:
+            main_buttons = reader.buttons(a)
+            reader.translate(a)
         body, unresolved, tables = ai.export(a, None, behaviours, main_buttons, tables=True, perso_ids=idx_of)
         sg = lv.ptr(loc, 4)
         hp, hp_max, _, dead, active = d.un('5B', sg, 0x14) if sg else (0, 0, 0, 0, 1)
-        reinit = d.un('I', sg, 0x20)[0] == 1 if sg else False
+        init_type = d.un('I', sg, 0x20)[0] if sg else 0
         mech, anim, radius2 = d.un('2Bf', sg, 0x2A) if sg else (0, 1, -1.0)
         if d.se:  # the SE's std game ends before +0x2A (+0x28 = 6, then pointers): no activation radius nor these flags
-            mech, anim, radius2 = 0, 1, -1.0  # (retail added them with SetActivity, PROC 17-22: docs/SE.md)
+            # (retail added them with SetActivity, PROC 17-22: docs/SE.md); every retail perso of the same name starts
+            # with both on and no radius. The outro's stand where its scripts put them (as before 2026-12-11).
+            mech, anim, radius2 = int(d.lv.name.lower() not in SE_SCENES), 1, -1.0
         # the state the baked loop shows (level.read_perso): Perso3dData +0, else +4 (the playing one)
         init_state = a.state_index.get(lv.ptr(p3d, 0) or lv.ptr(p3d, 4), 0) if p3d else 0
         sector = d.perso_sector(loc)
@@ -606,8 +621,10 @@ def chunk(d, cast, prso_index, family_cache, donor_head=None):
         forced = _forces_on(a, player) if player and not d.se else set()
         if names[1] in SCENE_SPEAKERS:
             flags |= TALK
-        if d.se:  # SE_CAST_LEVELS: a scene; elsewhere the items, and the save points as retail's DFM_Save
-            flags = SCENE if d.lv.name.lower() in SE_CAST_LEVELS else 2 if names[1] in SE_SAVE_MODELS else 0
+        if d.se:
+            flags = SCENE if d.lv.name.lower() in SE_SCENES else flags if reader else 0
+            if names[1] in SE_SAVE_MODELS and not flags & SCENE:  # as retail's DFM_Save
+                flags |= 2
         if names[0] in SAVE_POINTS:
             flags |= 2
         if loc in always:
@@ -625,8 +642,8 @@ def chunk(d, cast, prso_index, family_cache, donor_head=None):
                 zone_block += struct.pack('<HH', k, len(prims)) + b''.join(struct.pack('<I3f3f', t, *x, *y) for t, x, y in prims)
         entries.append(struct.pack('<5H6B2BHf12f', pid, prso_index.get(loc, 0xFFFF), families[fam],
                                    0xFFFF if sector is None else sector, init_state, hp, hp_max, active, dead, mech,
-                                   anim, int(reinit), flags, (MOVES_MAIN if pid in portal_ids(d) | level_changer_ids(d) else 0) |
-                                   (DIRECTOR if names[0] == 'GenD_Cam' else 0),
+                                   anim, init_type & 0xFF, flags, (MOVES_MAIN if pid in portal_ids(d) | level_changer_ids(d) else 0) |
+                                   (DIRECTOR if names[0] == 'GenD_Cam' else 0) | (DYNAMICS if _has_dynamics(d, loc) else 0),
                                    radius2, *world)
                        + zone_block + struct.pack('<I', len(body)) + body + b'\0' * (-len(body) % 4)
                        + struct.pack('<I', len(tables)) + tables + b'\0' * (-len(tables) % 4))
@@ -638,7 +655,8 @@ def chunk(d, cast, prso_index, family_cache, donor_head=None):
                        + (' KEPT OFF MAIN' if not flags & 1 and not d.se else '')
                        + (f' unresolved {unresolved}' if unresolved else ''))
     # the main actor's own ZDD zones (spheres, boxes), for the cast's COND_13(Ed, k, Me): the machine in front of Ed
-    main_zones = [(k, z[:8]) for k, z in ((k, ai.zdd_zone(d, player, k - 1)) for k in range(1, 9)) if z] if player else []
+    zones_of = player or (main_loc if reader else None)  # SE Ed's own: zone 1, the one SE scripts test, is retail's
+    main_zones = [(k, z[:8]) for k, z in ((k, ai.zdd_zone(d, zones_of, k - 1)) for k in range(1, 9)) if z] if zones_of else []
     zblock = struct.pack('<HH', len(main_zones), world_id) + b''.join(
         struct.pack('<HH', k, len(z)) + b''.join(struct.pack('<I3f3f', t, *x, *y) for t, x, y in z) for k, z in main_zones)
     # the persos the cast's scripts name that do not run (World, the camera, the excluded ones): one shared copy of their
@@ -658,7 +676,8 @@ def chunk(d, cast, prso_index, family_cache, donor_head=None):
                 named.add(idx_of[n.ref])
     ghosts = sorted(named - running)
     loc_of = {v: k for k, v in idx_of.items() if k in by_loc}
-    fix_locs = [] if d.se else [x[0] for x in d.perso_in_fix]
+    # (the SE's camera: where the port's is, and none of its dsgvars are the retail camera's. The outro's as it was)
+    fix_locs = [x[0] for x in d.perso_in_fix] if not d.se or reader else []
     gblock = struct.pack('<HH', len(ghosts), 0)
     for gid in ghosts:
         loc = loc_of[gid]
@@ -670,7 +689,10 @@ def chunk(d, cast, prso_index, family_cache, donor_head=None):
     rows = []  # CMCS: each entry's collide set and its family's index (std game +0: what T22 nodes hold)
     for (loc, _, _), k in zip(cast, entry_sets):
         sg = lv.ptr(loc, 4)
-        rows.append((k, d.un('I', sg)[0] & 0xFFFF if sg and not d.se else 0xFFFF))
+        rows.append((k, d.un('I', sg)[0] & 0xFFFF if sg else 0xFFFF))
+    if reader and reader.left_out:
+        listing.append('SE Ed, no retail counterpart (se_ed.py), uses left out: '
+                       + ', '.join(f'{k} x{n}' for k, n in reader.left_out.most_common()))
     return (head + b''.join(fam_blocks) + b''.join(entries), listing,
             mech_chunk(d, cards, fam_cards, fam_roots, list(sets), rows))
 
@@ -716,6 +738,15 @@ def collide_block(d, perso, n_states):
     return out + ai.zde_block(d, perso, n_states)
 
 
+def _has_dynamics(d, loc):
+    """The perso has dynamics (Perso +8, its first pointer): without, GAM_MecFrame_0042b2b0 runs no mechanics for it and
+    SetPositionFrom does not move it, whatever ID cards its family's states hold (a family is shared: north's grille,
+    hives and fires have none, like carota's springs). The Special Edition's +8 is the record itself (three byte flags,
+    then what Ed's holds), null for its arches, generators and save points."""
+    dynam = d.lv.ptr(loc, 8)
+    return bool(dynam and (d.se or d.lv.ptr(dynam)))
+
+
 def mech_chunk(d, cards, fam_cards, roots=(), sets=(), rows=()):
     """CMCS (the cast's mechanics and collide sets; core tc_cast_mec.c, docs/ENGINE.md "Moving collision, read"; until
     2026-11-19 CMEC, whose bodies and zones were per family): u16 n_cards, u16 n_families (= CAST's), n_cards x { u32
@@ -728,9 +759,8 @@ def mech_chunk(d, cards, fam_cards, roots=(), sets=(), rows=()):
     T22 nodes hold; 0xFFFF none) }."""
     out = struct.pack('<HH', len(cards), len(fam_cards))
     for c in cards:
-        t = d.un('I', c)[0]
-        n = ai.CARD_SIZES[t] // 4 - 1
-        out += struct.pack('<II', t, n) + struct.pack(f'<{n}I', *d.un(f'{n}I', c, 4))
+        t, words = d.mechanics_card(c)
+        out += struct.pack(f'<II{len(words)}I', t, len(words), *words)
     for row in fam_cards:
         out += struct.pack(f'<H{len(row)}H', len(row), *row)
     out += struct.pack('<HH', len(roots), 0) + b''.join(roots)

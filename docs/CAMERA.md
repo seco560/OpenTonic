@@ -141,8 +141,15 @@ pad button 15); Ed's "camera" button is **Numpad 0** (DIK 0x52; the stick / firs
 Camera B1 (code 13): target = Ed (`KW_5`), Ed's channels 0, 1, 2, 3, 5 hidden (his head and the parts that would
 block the view), all angles 0, look-at offset (0, 0, −3) and pivot (0, 0, −0.2) in Ed's frame, **mode 2 on Ed's
 channel 0x27** (a bone, presumably the head), speeds 1. So first person is the normal camera machinery, attached
-to a bone and looking along it, with Ed's head hidden. How the aim works (Ed's B29 and the camera button) is the next
-thing to read for shooting.
+to a bone and looking along it, with Ed's head hidden.
+
+**The port's first person and the game's are kept as one (2026-12-10).** With the blowpipe out, Ed's camera button takes
+him into B28, then B29, his aim, which sets his dsg0 to 10 and the situation to 13; the button again (B32) ends it.
+Puzzles ask for that 10: north's two far targets count a hit only then (others in marmite, pyramide and Land test it too).
+The port's first person was the viewer's alone, so they could not be solved. Now `tc_game.c aim_button` presses the button
+for him until the two agree (with the blowpipe away nothing comes of it). **Port:** the eye stays the port's, and a shot
+leaves towards what the gunsight covers (tc_main.c `aim_at`): the original's camera hangs on his head and pitches with the
+blowpipe, the port's does not, so a shot along the look passed up to a unit under what was aimed at.
 
 ### Level scripts
 Each level has its own camera directors: `GenD_Cam` (fixed shots, e.g. sud0 `JFR_cutentreemaisonsud`,

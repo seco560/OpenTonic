@@ -76,6 +76,8 @@ tc_mat4 tc_camera_view_projection(const tc_camera *c, float aspect);
 #define TC_CAM_SIT_DYING 11         /* camera B12: distance 2.2 .. 3 */
 #define TC_CAM_SIT_FLIGHT 12        /* camera B16: distance 3.5 .. 4.5, all angles 0 (level with the pivot); its two
                                        offsets ((0, 0, 5), (0, 0, -2.5)) are not understood and not used */
+#define TC_CAM_SIT_STICK 13         /* B28 / B29, his first-person aim with the blowpipe: our first person asks for it
+                                       (tc_game.c aim_button); camera B1 is not ported */
 #define TC_CAM_SIT_FALL 15          /* camera B18 -> B17: the jump's height hold goes on (below) */
 #define TC_CAM_SIT_JUMP 16          /* camera B26 -> B30: the follow's distance; the camera's height held where it was
                                        (PROC 188 / 190 set its z band to its z), until Ed is 3 below his take-off pivot

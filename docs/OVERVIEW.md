@@ -98,7 +98,7 @@ The direction is to fold each back into the cast, one subsystem at a time (docs/
 
 ## How it is checked
 
-`make -C core checkall` is the gate: eighteen headless checks on the real levels (walking, skiing, portals, sectors, the
+`make -C core checkall` is the gate: headless checks on the real levels (walking, skiing, portals, sectors, the
 camera, the cast, the cast's forces on Ed, replays, the debug menu, the HUD, the menus, sound, the probe's smoke run). They prove the build has not changed against what was measured before; they do not prove it
 looks or feels right. Only a playtest does.
 
@@ -131,6 +131,13 @@ print (`watch`, `every`, `show`, `info`, `list`, `portals`, `cars`, `skipped`), 
 to read). The full list is the head of probe.c. It drives the viewer as a frontend does (60 frames a second, a draw
 each frame, the HUD, a 16:9 window), so what it shows is what a play session does with those inputs; it bypasses
 nothing but the window. `make -C core probecheck` (in the gate) runs every command once on sud0, so it keeps working.
+
+**Puzzles played to their end (2026-12-10, `core/tests/scenarios/*.probe`, `make -C core storycheck`).** Probe scripts that
+play a puzzle as a player would and say what must be true with `expect PERSO FIELD MIN MAX LABEL`, which fails the run.
+To shoot: the blowpipe out first (`tap action run 1.5`; without it Shoot is the stick), `firstperson`, `sight PERSO dx dy
+dz`, then `hold shoot frames 3 release shoot`. What a script sets up instead of playing (a crate count, his health kept up)
+is in its first comment. They need the exported levels.
+
 Its first big use (2026-11-19, docs/ARCHITECTURE.md stage 2): the same scripts on the build before a change and after,
 the outputs compared line by line.
 

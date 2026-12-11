@@ -1,0 +1,10 @@
+# The Pyramid's five targets, which have to be shot in the order the hippo shows: the last one brings the plaque in.
+pyramide value 0 90  run 14  place -388 245 -90  run 1.6  tap action  run 1.5  firstperson
+sight MAD_CibleJeu4 0 0 0  run 0.5  hold shoot  frames 3  release shoot  run 2.5
+sight YAS_CibleJeu1 0 0 0  run 0.5  hold shoot  frames 3  release shoot  run 2.5
+sight MAD_CibleJeu3 0 0 0  run 0.5  hold shoot  frames 3  release shoot  run 2.5
+sight MAD_CibleJeu2 0 0 0  run 0.5  hold shoot  frames 3  release shoot  run 2.5
+sight MAD_CibleJeu5 0 0 0  run 0.5  hold shoot  frames 3  release shoot  run 2.5
+expect MAD_GenJeuDeCible dsg0 5 5 all_five_in_order
+run 8
+expect ed b 87 87 Ed_free_again

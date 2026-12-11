@@ -688,9 +688,16 @@ def digest(level, edits, cars, sources, extra=()):
     return b'custom layer ' + h.hexdigest()[:16].encode()
 
 
+def textures_there(path, c):
+    """Whether every texture a .ttlv names is there. An arch copied from a level converted elsewhere and moved into place
+    carries that folder's paths (2026-12-11): its edits then go on again."""
+    return 'TEXS' not in c or all(os.path.exists(os.path.join(os.path.dirname(path), t)) for t in read_textures(c['TEXS']))
+
+
 def current(path, mark):
     try:
-        return (chunks.read(path) or {}).get('CUST') == mark
+        c = chunks.read(path) or {}
+        return c.get('CUST') == mark and textures_there(path, c)
     except (OSError, ValueError):
         return False
 

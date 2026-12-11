@@ -52,6 +52,8 @@ Chunks, in file order (* = only when the level has one; every other chunk is req
   PRTC* the particle sources the scripts set (PROC 214; ai.particles_chunk has the layout; retail only): script nodes
         of type 37 (in the .ttlv's CAST and in the .ttai) hold their 0-based numbers. Totalski's snow, Land's rain,
         marmite's spray, Ed's bubbles.
+  SPOT* where a restart may put Ed and the camera back (spots(); retail only): u16 n, u16 0, n x { u16 kind (1 Ed, 2 the
+        camera), u16 sector (0xFFFF none), f32 position[3], f32 heading }, in the dynamic world's order.
   CAST* the level persos whose own AI the core runs, their families' states and state animations (cast.py has the
         layout). Their PRSO entries hold a part for every object those animations show (channel 0xFFFF: not in the
         initial animation).
@@ -131,7 +133,7 @@ import math
 import os
 import struct
 
-from . import ai, cast, chunks, export, gf, level, sfx
+from . import ai, cast, chunks, export, gf, level, se_ed, sfx
 
 ALPHA_TEST = 1 << 0  # TC_FLAG_ALPHA_TEST: a cut-out (texture flags 0x12, see surface())
 TRANSPARENT = 1 << 1  # TC_FLAG_TRANSPARENT: alpha blended (texture flag 0x8, see surface())
@@ -139,6 +141,7 @@ BILLBOARD = 1 << 2  # TC_FLAG_BILLBOARD: sprite quads, expanded towards the came
 WRAP_U = 1 << 4  # TC_FLAG_WRAP_U / _V: the texture repeats along u / v, else it is clamped (see tiling())
 WRAP_V = 1 << 5
 ONE_SIDED = 1 << 6  # TC_FLAG_ONE_SIDED: the material culls back faces (Material flag 0x400, raymap's backfaceCulling)
+ADDITIVE = 1 << 9  # TC_FLAG_ADDITIVE (with TRANSPARENT): added to what is behind it, unlit (texture flag 0x20, "_AD")
 # Empirical: the user compared against the original running in Wine and 0.25x matched.
 # The exe's formula (frame += dt_ms/1000 * state FrameRate @0x3B, FUN_00415fb0) gives 1x, so some
 # unit is still unexplained (open question in NOTES). Applied to persos only, not textures.
@@ -349,10 +352,12 @@ def add_geometry(meshes, key, geo, m, new_mesh, atlas=None, group=None):
         mesh['indices'] += [first, first + 1, first + 2, first + 2, first + 1, first + 3]
 
 
-def write(data, path, tex_root='files/out/Textures', persos=True, ed_donor=None, skip_decals=None, cast_body=None):
+def write(data, path, tex_root='files/out/Textures', persos=True, ed_donor=None, skip_decals=None, cast_body=None,
+          retail_ed=None):
     """ed_donor: a retail .ttlv whose player (EDPL, with its textures and LITE records) replaces this level's, placed at
     this level's start: the Special Edition's levels (se.py). skip_decals: LevelData.collision's (default: when the
-    player is not the fix Ed, i.e. the skier). cast_body: the CAST chunk when the level has no cast of its own (se.py)."""
+    player is not the fix Ed, i.e. the skier). cast_body: the CAST chunk when the level has no cast of its own (se.py). retail_ed:
+    the Ed a Special Edition level borrows (se_ed.RetailEd), whom its scripts then speak to."""
     idx = export.texture_index(tex_root)
     out_dir = os.path.dirname(os.path.abspath(path))
     tex_paths, tex_ids, missing = [], {}, set()
@@ -374,11 +379,18 @@ def write(data, path, tex_root='files/out/Textures', persos=True, ed_donor=None,
         # texture flags: 0x12 (0x2 | 0x10: *_nz teeth, cloth, foliage) = a cut-out, alpha-tested at 225/255, before
         # anything else; else 0x8 = alpha blended (effects, OMBRE shadows, the sud0 rainbow water, *_ANU); else
         # opaque, the texture's alpha unused. A texture without alpha can't do either (every texture with alpha has
-        # one of the two flags in all 21 levels). Flag 0x20 (additive, from "_AD" in the name) is in no level.
+        # one of the two flags in all 21 levels). Flag 0x20 (additive, from "_AD" in the name) is in no retail level.
+        # The Special Edition's driver (FUN_00464c10) asks in another order: 0x20 first (SRCALPHA, ONE and the texture
+        # copied, not lit), then 0x8, and the cut-out (a colour key: gf.color_keyed) beside either.
         t = mat.texture if mat else None
         flags = 0
-        if t and alpha:
-            flags = ALPHA_TEST if t.flags & 0x12 else TRANSPARENT if t.flags & 0x8 else 0
+        if t and data.se and t.flags & 0x20:
+            flags = TRANSPARENT | ADDITIVE
+        elif t and alpha:
+            if data.se:  # (momie\mom_chaiROUnz, pyramide's mummies: a cut-out by its name and in retail, its flags 0)
+                flags = TRANSPARENT if t.flags & 0x8 else ALPHA_TEST
+            else:
+                flags = ALPHA_TEST if t.flags & 0x12 else TRANSPARENT if t.flags & 0x8 else 0
         if t:
             flags |= tiling(t.name)
         if mat and mat.flags & 0x400:  # back faces culled (2026-11-20; the sky, water, shadows, paintings are two-sided)
@@ -527,11 +539,12 @@ def write(data, path, tex_root='files/out/Textures', persos=True, ed_donor=None,
         lais.append(struct.pack('<I', len(body)) + body + b'\0' * (-len(body) % 4))
     if cast_list:
         cast_body, listing, cmec = cast.chunk(data, cast_list, prso_index, family_cache,
-                                              donor_head=cast_body[:8] if cast_body else None)  # se.donor_cast's ids
+                                              donor_head=cast_body[:8] if cast_body else None,
+                                              retail_ed=retail_ed)  # se.donor_cast's ids
         with open(os.path.splitext(path)[0] + '_cast.txt', 'w', encoding='utf-8') as f:
             f.write(f'{len(cast_list)} persos run their AI; left out: {cast_skipped}\n' + '\n'.join(listing) + '\n')
     spch = data.speech().chunk() if persos else None
-    prtc = ai.particles_chunk(data, lambda t: texture_id(t)[0]) if persos and not data.se and ai.particle_sources(data) else None
+    prtc = ai.particles_chunk(data, lambda t: texture_id(t)[0]) if persos and ai.particle_sources(data) else None
     scnx = data.speech().exits_chunk() if spch else None
     fog = data.fog() or (0.0, 0.0, (0.0, 0.0, 0.0))
     texs = struct.pack('<I', len(tex_paths)) + b''.join(struct.pack('<H', len(tp.encode())) + tp.encode() for tp in tex_paths)
@@ -543,12 +556,13 @@ def write(data, path, tex_root='files/out/Textures', persos=True, ed_donor=None,
            ('COLL', coll), ('FLOR', flor), ('EDPL', edpl) if edpl is not None else None,
            ('SECT', sect.chunk(list(meshes.values()))) if sect.sectors else None,
            ('CAST', cast_body) if cast_body else None,  # this level's cast, else the one passed in
-           ('INVT', invt(data)) if cast_body and not data.se else None,
+           ('INVT', invt(data, retail_ed)) if cast_body else None,
            ('CMCS', cmec) if cmec else None,
            ('PCOL', pcol) if pcol else None,
            ('PZDR', pzdr) if pzdr else None,
            ('WAYS', ai.ways_chunk(data)) if persos else None,
            ('PRTC', prtc) if prtc else None,
+           ('SPOT', spots(data)) if persos and not data.se else None,
            ('SPCH', spch) if spch else None,
            ('SCNX', scnx) if scnx else None,
            ('EDIT', struct.pack('<I', 1)) if data.se else None,
@@ -575,6 +589,23 @@ def _decal(prims, m):
         if abs(n[2]) <= 0.5 * math.sqrt(sum(x * x for x in n)):
             return False
     return True
+
+
+def spots(data):
+    """The SPOT chunk (module docstring): the persos whose std game +0x24 is 1 (a place for Ed: ESH_EdPos_1, NBD_SaveEd)
+    or 2 (the camera's, ESH_CamPos_1). GAM_00423e80 takes the nearest of each on every save of the player
+    (docs/ENGINE.md "Restarts"). They have no brain, so CAST doesn't hold them."""
+    worlds = {p.loc: p.world for p in data.persos()}
+    rows = []
+    for loc in data.perso_ids():
+        sg = data.lv.ptr(loc, 4)
+        kind = data.un('B', sg, 0x24)[0] if sg else 0
+        if kind not in (1, 2) or loc not in worlds:
+            continue
+        w, sector = worlds[loc], data.perso_sector(loc)
+        rows.append(struct.pack('<2H4f', kind, 0xFFFF if sector is None else sector, w[3], w[7], w[11],
+                                math.atan2(-w[1], w[5])))
+    return struct.pack('<2H', len(rows), 0) + b''.join(rows)
 
 
 def picks(data):
@@ -606,15 +637,13 @@ def perso_zones(data):
     """The PZDR chunk: when each perso's own ZDR zones (PCOL objects ZONE_OBJECT | k; LevelData.zdr_zones) are active.
       u16 n, u16 0, n x { u16 perso id (as PCOL's), u16 n_states, u32 initial (the snapshot state's mask),
                           n_states x u32 mask (bit k: zone k active in that state; GAM_ActiveZones_004316d0) }
-    None when no perso has any (and on the Special Edition)."""
-    if data.se:
-        return None
-    rows = []
+    None when no perso has any."""
+    rows, base = [], cast.SE_ID_BASE if data.se else 0
     for k, p in enumerate(data.persos()):
         z = data.zdr_zones(p.loc)
         if z:
             _, masks, initial = z
-            rows.append(struct.pack(f'<2HI{len(masks)}I', k + 1, len(masks), initial, *masks))
+            rows.append(struct.pack(f'<2HI{len(masks)}I', base + k + 1, len(masks), initial, *masks))
     return struct.pack('<2H', len(rows), 0) + b''.join(rows) if rows else None
 
 
@@ -660,8 +689,8 @@ def perso_collision(data, cast_locs, prso_index, skip_decals=False):
         if not objs:
             continue
         prio, flags = data.collide_set_flags(p.loc)
-        if data.se:  # port: the SE's collide set and std game layouts past +0x2A are not read (docs/SE.md): met by all, as
-            prio, flags = 0, (flags & (16 | 32)) | 1 | 2 | 4 | 8  # when COLL baked them (priority 0, floor_ok, carries)
+        if data.se:  # its std game ends before +0x31 (docs/SE.md): they all carry who stands on them
+            flags |= 4
         if p.loc in cast_locs:
             flags |= 64
         sector = data.perso_sector(p.loc)
@@ -685,11 +714,18 @@ def perso_collision(data, cast_locs, prso_index, skip_decals=False):
     return struct.pack('<H2B', len(rows), mp, mf) + b''.join(rows) + struct.pack('<2BH', cp, cf, 0)
 
 
-def invt(data):
+def invt(data, retail_ed=None):
     """INVT: u32 n, n x { u16 perso id, i16 slot, u16 amount }: each perso's inventory object (perso +0x34 ->
     { u16 amount, i16 slot }: GAM_0042f780 / GAM_0042f770). Picked up (PROC 142, 0x419310), the amount goes onto that
-    save value: a level's bonuses and its World share one slot (docs/ENGINE.md "The HUD")."""
+    save value: a level's bonuses and its World share one slot (docs/ENGINE.md "The HUD"). The Special Edition's
+    objects are all {0, 0}: retail's slots for the same families (se_ed.INVENTORY)."""
     out = []
+    if data.se:
+        for loc, pid in sorted(cast.se_numbers(data, retail_ed).items(), key=lambda kv: kv[1]):
+            slot = se_ed.INVENTORY.get(data.perso_names(loc)[0])
+            if slot:
+                out.append(struct.pack('<HhH', pid, *slot))
+        return struct.pack('<I', len(out)) + b''.join(out)
     for loc, pid in sorted(data.perso_ids().items(), key=lambda kv: kv[1]):
         o = data.lv.ptr(loc, 0x34)
         if o and 0 < pid < 0x10000:

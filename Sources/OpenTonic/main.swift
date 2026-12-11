@@ -499,8 +499,12 @@ final class GameView: MTKView {
             ?? NSImage(contentsOf: iconDir.appendingPathComponent("TonicViewer.png")) {  // the name before the rename
             NSApp.applicationIconImage = icon
         }
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        if Renderer.shotPrefix == nil {
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        } else {  // development shots: behind whatever is on the screen, the keyboard left where it is, no sound
+            window.orderBack(nil)
+        }
         print("Controls: WASD move, arrow keys look, R/F up/down, Shift fast; click to capture mouse-look, Esc to release; scroll = fly speed / play-mode zoom; , / . field of view; P pause animation; starts as Ed when the level has him, Tab toggles free-fly (Space jump); ⌘L level select; ⌃⌘F fullscreen")
     }
 
@@ -1130,7 +1134,8 @@ final class GameView: MTKView {
 }
 
 let app = NSApplication.shared
-app.setActivationPolicy(.regular)
+app.setActivationPolicy(Renderer.shotPrefix == nil ? .regular : .accessory)
+if Renderer.shotPrefix != nil { Music.shared.muted = true }
 let delegate = AppDelegate()
 let menu = NSMenu(), appItem = NSMenuItem()
 menu.addItem(appItem)

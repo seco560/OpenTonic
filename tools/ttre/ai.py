@@ -311,9 +311,6 @@ Little-endian. Every chunk is required; the per-state tables hold one row per ST
 """
 import re
 
-# ID card sizes in bytes by type (constructor MEC_hidcard_004b7d04), including the type word
-CARD_SIZES = {0: 0x40, 1: 0x48, 2: 0x50, 3: 0x10, 4: 0x40, 5: 0x50, 6: 0x40, 7: 0x28, 8: 8, 9: 0x1C, 10: 0x14,
-              11: 0x34, 12: 0x18}
 NODE_END = 8
 TEX_ROOT = 'files/out/Textures'  # the effect textures of the screen transitions
 # Virtual inputs (bit numbers), named after the game's input entries (fix: "<Name>_Key" / "<Name>_Pad").
@@ -1287,7 +1284,8 @@ def _dsg_parts(d, perso):
     return [d.un('2I', infos, 16 * i) for i in range(count)], src, size
 
 
-DSG_SAVE_PLAYER, DSG_SAVE_LEVEL = 1, 2
+DSG_SAVE_PLAYER, DSG_SAVE_LEVEL, DSG_KEPT = 1, 2, 4
+RESTART = 4  # the init reason GAM_Initeng_0040ea30 gives every perso on a restart (GAM_Objinit_00419f20)
 
 
 def dsg_save_flags(d, perso):
@@ -1295,8 +1293,9 @@ def dsg_save_flags(d, perso):
     flags (SAI_SAI_Save_00481b90 tests 0xA00: "save the current value"): 0x200 with the player's save (the fix Ed's
     progress variables), 0x800 with the level's own file (GAM_00421500 writes <level>.sav on the way out of a level,
     GAM_004219e0 reads it back on the way in): a pickup's "still here" (the bonuses' dsg0), World's counts. The fourth
-    word says when the variable goes back to its initial value (4 for nearly all; 1 for the level-saved ones: not on a
-    level's reload)."""
+    word says when the variable goes back to its initial value: AI_004875a0(mind, why) copies it back where why <= word.
+    A restart (a death, a change of sub-map) comes with why 4, so a lower word keeps the value through one: DSG_KEPT
+    (1 for the level-saved ones, 0 for the fix Ed's progress; 4 for nearly all the rest; docs/ENGINE.md "Restarts")."""
     parts = _dsg_parts(d, perso)
     if not parts:
         return []
@@ -1305,8 +1304,9 @@ def dsg_save_flags(d, perso):
     infos = lv.ptr(lv.ptr(lv.ptr(dm)), 4)
     out = []
     for i in range(len(parts[0])):
-        save = d.un('I', infos, 16 * i + 8)[0]
-        out.append((DSG_SAVE_PLAYER if save & 0x200 else 0) | (DSG_SAVE_LEVEL if save & 0x800 else 0))
+        save, again = d.un('2I', infos, 16 * i + 8)
+        out.append((DSG_SAVE_PLAYER if save & 0x200 else 0) | (DSG_SAVE_LEVEL if save & 0x800 else 0) |
+                   (DSG_KEPT if again < RESTART else 0))
     return out
 
 
@@ -1516,7 +1516,7 @@ def perso_dsg_block(d, perso, ids=None):
     LevelData.perso_ids(); 0 none) instead of the snapshot's pointer, which is the perso's SuperObject (its +4 is the
     perso; a few point at the perso itself). Before 2026-11-11 the pointer went out raw and named no perso: every
     reference a level designer stored in a dsgvar was dead (cavedoc: the crate helpers' crate, the falling platforms'
-    chain, the toaster cameras' toasters). The Special Edition keeps the raw perso pointers (its id range is cast.py's); its waypoints are numbered
+    chain, the toaster cameras' toasters). The Special Edition's persos have cast.py's ids (without ids: the raw pointers); its waypoints are numbered
     as retail's (2026-11-22)."""
     dsg, buf = [], b''
     parts = _dsg_parts(d, perso)
@@ -1524,7 +1524,7 @@ def perso_dsg_block(d, perso, ids=None):
         dsg, src, size = parts
         buf = bytearray(d.un(f'{size}B', src))
         table = waypoints(d)
-        ids = None if d.se else ids if ids is not None else d.perso_ids()
+        ids = ids if ids is not None else None if d.se else d.perso_ids()
         for off, typ in dsg:
             if typ == 8 and off + 4 <= size:
                 struct.pack_into('<I', buf, off, table.get(d.lv.ptr(src, off), 0))
@@ -1622,18 +1622,18 @@ def export(ai, path, behaviours=None, main_buttons=None, tables=False, perso_ids
             return beh_index[ref]
         if t == 32 and behaviours and ref in behaviours:
             return behaviours[ref]
-        if t == 22 and ref and not d.se:  # a family: its index (family +0xC = the std game's +0, the names table 0)
+        if t == 22 and ref:  # a family: its index (family +0xC = the std game's +0, the names table 0)
             return d.un('I', ref, 0xC)[0]
         if t == 31 and ref and not d.se:  # a font (Proc_DisplayString ...): its rank in the fix's list (hud.tthd FONT)
             from .hud import font_index
             got = font_index(d.lv).get(ref)
             if got is not None:
                 return got
-        if t == 27 and ref and not d.se:  # a sector (Proc_TranslateSector ...): its index in the .ttlv SECT
+        if t == 27 and ref:  # a sector (Proc_TranslateSector ...): its index in the .ttlv SECT
             got = d.sector_index(ref)
             if got is not None:
                 return got
-        if t == 28 and ref and not d.se:  # a water surface (Proc_MoveSurfaceHeight ...): its index in the .ttlv SECT heights
+        if t == 28 and ref:  # a water surface (Proc_MoveSurfaceHeight ...): its index in the .ttlv SECT heights
             got = {loc: k for k, (loc, _, _) in enumerate(d.surfaces())}.get(ref)
             if got is not None:
                 return got
@@ -1641,7 +1641,7 @@ def export(ai, path, behaviours=None, main_buttons=None, tables=False, perso_ids
             got = waypoints(d).get(ref, 0) if ref else 0
             if got or not ref:
                 return got
-        if t == 37 and ref and not d.se:  # a particle source (PROC 214): its index in the .ttlv PRTC
+        if t == 37 and ref:  # a particle source (PROC 214): its index in the .ttlv PRTC
             got = particle_sources(d).get(ref)
             if got is not None:
                 return got
@@ -1724,7 +1724,7 @@ def export(ai, path, behaviours=None, main_buttons=None, tables=False, perso_ids
     sphere_sets, state_sets = zdm_sets(d, ai.perso, len(ai.states))
     for s in ai.states:
         c = lv.ptr(s, 0x30)
-        card = cards.setdefault(c, len(cards)) if c and d.un('I', c)[0] in CARD_SIZES else 0xFFFF
+        card = cards.setdefault(c, len(cards)) if d.mechanics_card(c) else 0xFFFF
         nxt = lv.ptr(s, 0x28)
         ar = lv.ptr(s, 0xC)
         n_frames = d.un('H', ar, 4)[0] if ar else 0
@@ -1781,9 +1781,8 @@ def export(ai, path, behaviours=None, main_buttons=None, tables=False, perso_ids
     cut('PRSO')
     out += struct.pack('<HH', len(cards), 0)
     for c in cards:
-        t = d.un('I', c)[0]
-        n = CARD_SIZES[t] // 4 - 1
-        out += struct.pack('<II', t, n) + struct.pack(f'<{n}I', *d.un(f'{n}I', c, 4))
+        t, words = d.mechanics_card(c)
+        out += struct.pack(f'<II{len(words)}I', t, len(words), *words)
     cut('CARD')
     root_rows, root_index = [], []
     for k in keys:

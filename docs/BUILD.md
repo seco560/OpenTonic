@@ -151,7 +151,14 @@ set, nothing changes:
 - `OPENTONIC_SHOT_ED="x,y,z,heading"`: Ed put there on the first frame (heading in radians, as tc_player).
 - `OPENTONIC_SHOT_CAM="x,y,z,yaw,pitch"`: free-fly with the camera there (degrees); `OPENTONIC_SHOT_ALL=1` also draws
   every sector (free-fly far from Ed sees only his sector's list otherwise).
-- `OPENTONIC_SHOT_HOLD="action@from-to,..."`: tc_view_action numbers held over those seconds (`0@1-10` walks forward).
+- `OPENTONIC_SHOT_HOLD="action@from-to,..."`: tc_view_action numbers held over those seconds (`0@1-10` walks forward);
+  one action may be held several times (`11@1-1.1,11@3-3.1`: two presses of Jump; a spoken line waits for one).
+- `OPENTONIC_SHOT_DO="seconds command args; ..."`: things done to the game at those times, as the probe's commands of the
+  same names: `firstperson`, `place x y z [heading]`, `sight perso [up]` (the look kept on a perso; 0 lets go),
+  `force perso behaviour`, `setdsg perso k value`, `value k v`. Persos by their id, 0 = Ed (ShotScript.swift). And
+  `cam x y z yaw pitch` (degrees): free-fly with the camera there and every sector drawn, so one run can look at many places.
+
+These runs stay out of the way: no Dock icon, the window behind the others, no sound.
 - `OPENTONIC_SHOT_TURN=rad_per_s`: the camera turned meanwhile.
 - `OPENTONIC_SHOT_PHOTO=seconds`: photo mode on at that time and a photo taken as Space takes one (to ~/Pictures).
 

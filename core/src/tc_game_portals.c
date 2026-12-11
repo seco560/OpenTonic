@@ -66,7 +66,14 @@ void tc_game_arrive(tc_game *g, const tc_game_carry *c) {
     }
     for (i = 0; c->place[0] && i < m->place_count; i++)
         if (m->places[i].name && tc_same_text(m->places[i].name, c->place))
+        {
             tc_player_teleport(&g->main.player, m->places[i].position, m->places[i].heading);
+            if (g->has_cast) { /* his starting place from now on, until a save near a marker moves it */
+                g->cast.globals.has_checkpoint = true;
+                g->cast.globals.checkpoint = m->places[i].position;
+                g->cast.globals.checkpoint_heading = m->places[i].heading;
+            }
+        }
     for (i = 0; c->camera_place[0] && i < m->place_count; i++)
         if (m->places[i].name && tc_same_text(m->places[i].name, c->camera_place)) ask_aim(g, m->places[i].position);
     if (c->has_checkpoint) { /* a saved game: back where its save point left him (tc_save.h) */

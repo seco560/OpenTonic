@@ -187,11 +187,14 @@ static float3 light(VertexOut in, constant Uniforms &u, texture2d<float> lightma
 // The level's linear fog (visual environment), applied to the displayed colour. By view depth, as the original's
 // driver (GLI_DRV_vComputeFogEffect: the projected vertex's z; DECOMP.md "Read from GliDX6vr.dll"): none at near,
 // full from far. The camera's forward axis is up x right (tc_viewer_frame: up = right x forward).
-static float3 fogged(float3 rgb, VertexOut in, constant Uniforms &u) {
-    if (u.fog.z < 0.5 || u.fog.y <= u.fog.x) return rgb;
+// fog_share: how much of the surface's own colour is left.
+static float fog_share(VertexOut in, constant Uniforms &u) {
+    if (u.fog.z < 0.5 || u.fog.y <= u.fog.x) return 1.0;
     float depth = dot(in.world - u.eye.xyz, cross(u.camUp.xyz, u.camRight.xyz));
-    float f = saturate((depth - u.fog.x) / (u.fog.y - u.fog.x)) * u.fog.w;  // w: faded in or out (sector change)
-    return mix(rgb, u.fogColor.rgb, f);
+    return 1.0 - saturate((depth - u.fog.x) / (u.fog.y - u.fog.x)) * u.fog.w;  // w: faded in or out (sector change)
+}
+static float3 fogged(float3 rgb, VertexOut in, constant Uniforms &u) {
+    return mix(rgb, u.fogColor.rgb, 1.0 - fog_share(in, u));
 }
 
 // Water sheen (TC_FLAG_WATER, docs/NOTES.md "Water surfaces"): on the upward faces of a water material, a Fresnel
@@ -240,21 +243,24 @@ fragment float4 level_fragment_textured(VertexOut in [[stage_in]], constant Unif
     } else if ((f.x & 1u) && c.a < alphaRef) {
         discard_fragment();
     }
-    float3 rgb = c.rgb * light(in, u, lightmap);
-    if (f.x & 8u) {
+    bool added = (f.x & 512u) != 0u;  // TC_FLAG_ADDITIVE: the texture itself, unlit, over the additive pipeline
+    float3 rgb = added ? c.rgb : c.rgb * light(in, u, lightmap);
+    if ((f.x & 8u) && !added) {
         float4 w = water_sheen(in, u);
         rgb += w.rgb;
         if (f.y == 0u) a = max(a, w.a);
     }
     rgb = pow(saturate(rgb), float3(1.0 / u.gamma));
     a *= in.alpha;           // a perso's fade (1 otherwise; such draws come in the blended pass)
+    if (added) return float4(fog_share(in, u) * rgb, a);  // fades out into the fog
     // a custom sky (TCX_FLAG_ROUND_CAMERA, drawn round the camera far off): beyond the level's fog, not in it
     return float4((f.x & 256u) != 0u ? rgb : fogged(rgb, in, u), a);
 }
 
+// No texture: the light itself, as both games' drivers draw it (white gloves are white). The port's earlier look: x 0.7.
 fragment float4 level_fragment_flat(VertexOut in [[stage_in]], constant Uniforms &u [[buffer(1)]],
                                      texture2d<float> lightmap [[texture(1)]]) {
-    return float4(fogged(pow(saturate(float3(0.7) * light(in, u, lightmap)), float3(1.0 / u.gamma)), in, u), 1.0);
+    return float4(fogged(pow(saturate(float3(u.lighting == 0 ? 1.0 : 0.7) * light(in, u, lightmap)), float3(1.0 / u.gamma)), in, u), 1.0);
 }
 
 // ---- Screen transitions (docs/PORTALS.md): 2D quads over the frame, alpha blended, no depth ----

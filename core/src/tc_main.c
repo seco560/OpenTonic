@@ -141,11 +141,25 @@ static tc_vec3 turn_about(tc_vec3 v, tc_vec3 r, float angle) {
     return tc_v3_add(tc_v3_add(tc_v3_scale(v, c), tc_v3_scale(tc_v3_cross(r, v), s)), tc_v3_scale(r, tc_v3_dot(r, v) * (1 - c)));
 }
 
+/* From `o` towards the first thing the look (first person: in->heading, aim_pitch, from the eye) meets, or along the look
+ * where that is nothing or too near to aim at. */
+static tc_vec3 aim_at(const tc_cast *cast, const tc_main_input *in, tc_vec3 o) {
+    tc_vec3 look = tc_v3(sinf(in->heading) * cosf(in->aim_pitch), -cosf(in->heading) * cosf(in->aim_pitch), sinf(in->aim_pitch));
+    tc_collision *seen = cast->sight ? cast->sight : cast->world;
+    tc_hit hit;
+    tc_vec3 to;
+    if (!seen || !tc_collision_raycast_front(seen, in->eye, look, 1000, &hit)) return look;
+    to = tc_v3_sub(tc_v3_add(in->eye, tc_v3_scale(look, hit.distance)), o);
+    return tc_v3_dot(to, look) > 2 ? tc_v3_normalize(to) : look;
+}
+
 /* His animation's launch event (GAM_00436910 case 2: tc_ai_perso.launch_channel) this step: what his META 11 made leaves
  * from the channel (his blowpipe, id 88: 0.79 in front, 1.30 up in state 126; along his head, so along the flight path,
  * in flight state 187), placed as he is drawn (tc_ed_ai_model_matrix times the channel's matrix at this frame).
- * Port: aim_pitch turns it about his right axis (in.aim_pitch: first person's look), at the channel. */
-static void launch_main(tc_main *m, tc_cast *cast, float aim_pitch) {
+ * Port: in first person (in->face) it leaves towards what the gunsight covers (aim_at): the original hangs its camera on
+ * his head's channel, which pitches with the blowpipe; the port's eye does not, so a shot along the look passed up to a
+ * unit under it (north's KEV_Bonnecible_dalfou, 50 degrees up, was missed by well-aimed shots). */
+static void launch_main(tc_main *m, tc_cast *cast, const tc_main_input *in) {
     char name[16];
     /* without his state animation or that channel: the blowpipe as in state 126, ahead of him (port) */
     static const tc_mat34 blowpipe = {{1, 0, 0, 0, 0, 1, 0, -0.79f, 0, 0, 1, 1.30f}};
@@ -172,8 +186,18 @@ static void launch_main(tc_main *m, tc_cast *cast, float aim_pitch) {
               mm.m[1] * t->m[3] + mm.m[5] * t->m[7] + mm.m[9] * t->m[11] + mm.m[13],
               mm.m[2] * t->m[3] + mm.m[6] * t->m[7] + mm.m[10] * t->m[11] + mm.m[14]);
     right = tc_v3_normalize(tc_v3(mm.m[0], mm.m[1], mm.m[2]));
-    if (aim_pitch != 0) /* front (-Y) towards up for a positive pitch: about his x axis by -pitch */
-        for (k = 0; k < 3; k++) col[k] = turn_about(col[k], right, -aim_pitch);
+    if (in->face) {
+        tc_vec3 front, axis, d;
+        float s;
+        if (in->aim_pitch != 0) /* front (-Y) towards up for a positive pitch: about his x axis by -pitch */
+            for (k = 0; k < 3; k++) col[k] = turn_about(col[k], right, -in->aim_pitch);
+        front = tc_v3_scale(tc_v3_normalize(col[1]), -1);
+        d = aim_at(cast, in, o);
+        axis = tc_v3_cross(front, d);
+        s = tc_v3_length(axis);
+        if (s > 1e-5f)
+            for (k = 0; k < 3; k++) col[k] = turn_about(col[k], tc_v3_scale(axis, 1 / s), atan2f(s, tc_v3_dot(front, d)));
+    }
     w.m[0] = col[0].x, w.m[1] = col[1].x, w.m[2] = col[2].x, w.m[3] = o.x;
     w.m[4] = col[0].y, w.m[5] = col[1].y, w.m[6] = col[2].y, w.m[7] = o.y;
     w.m[8] = col[0].z, w.m[9] = col[1].z, w.m[10] = col[2].z, w.m[11] = o.z;
@@ -190,7 +214,10 @@ static void ed_step(void *self, float dt) {
     double prof;
     /* port: in first person Ed faces where the player looks (the original's stick mode turns him with the stick, B29),
      * so what he shoots goes where the gunsight is */
-    if (in->face) m->player.heading = in->heading;
+    if (in->face) {
+        m->player.heading = in->heading;
+        tc_mec_walk_face(&m->driver.dyn.walk, m->player.world, m->player.heading);
+    }
     if (m->driver.dyn.card_type == 2 && (m->level->custom || m->custom)) { /* custom gameplay: the skier's (tcx.h) */
         const tc_ai_state *ski_state = &m->driver.ai.model->states[m->driver.ai.state];
         if (ski_state->card != TC_AI_NONE16)
@@ -205,12 +232,7 @@ static void ed_step(void *self, float dt) {
     prof = TC_PROF_BEGIN();
     tc_ed_ai_step(&m->driver, dt, in->inputs, in->stick_x, in->stick_y, in->eye);
     TC_PROF_END(TC_PZ_ED, prof);
-    if (cast && m->driver.ai.launch_channel >= 0) launch_main(m, cast, in->aim_pitch);
-    if (m->driver.events.restarted) {
-        m->driver.events.restarted = false;
-        if (cast) tc_cast_respawn(cast);
-        memset(m->zone_fired, 0, sizeof(m->zone_fired)); /* the SE reloads the level: its triggers fire again */
-    }
+    if (cast && m->driver.ai.launch_channel >= 0) launch_main(m, cast, in);
     for (n = 0; n < m->driver.ai.sound_count && *m->tick.count < m->tick.cap; n++) {
         m->tick.sources[*m->tick.count] = main_source(&m->driver.ai, cast, n);
         m->tick.sounds[(*m->tick.count)++] = m->driver.ai.sounds[n];
@@ -272,6 +294,29 @@ static void take_requests(tc_main *m, tc_cast *cast) {
     }
 }
 
+/* The frame's end (the engine states the frame's scripts set, GAM_0040ede0): the markers a save picked, then the level's
+ * restart after a death or on a change of sub-map. The exe saves after the latter, once both persos are placed: here at
+ * the next tick's end, as he is placed at his step. */
+static void end_frame(tc_main *m, tc_cast *cast) {
+    tc_ai_perso *ed = &m->driver.ai;
+    if (cast) {
+        tc_ai_globals *g = &cast->globals;
+        bool map_change = g->map_change, dead = ed->restart_requested;
+        if (g->pick_checkpoint && !ed->place_requested)
+            tc_cast_pick_checkpoint(cast, m->sectors, m->driver.sector.sector, m->player.position, m->player.heading);
+        g->pick_checkpoint = g->map_change = false;
+        if (map_change || dead) {
+            tc_cast_restart(cast);
+            tc_ed_ai_restart(&m->driver, dead);
+            g->pick_checkpoint = map_change;
+        }
+    }
+    if (m->driver.events.restarted) {
+        m->driver.events.restarted = false;
+        memset(m->zone_fired, 0, sizeof(m->zone_fired)); /* the SE reloads the level: its triggers fire again */
+    }
+}
+
 /* A tick while another character holds the slot: the cast's passes round Ed riding it. */
 static bool ride_tick(tc_main *m, tc_cast *cast, uint16_t *sounds, tc_sound_source *sources, uint32_t *count,
                       uint32_t cap) {
@@ -310,6 +355,7 @@ bool tc_main_tick(tc_main *m, tc_cast *cast, const tc_main_input *in, uint16_t *
         m->driver.cast_portals = true; /* the portals it runs are its (TC_AI_PORTAL_CAST) */
         m->driver.mechanics = cast_mechanics;
         m->driver.mechanics_user = cast;
+        m->driver.host_restarts = true;
         /* the exe's frame (docs/ENGINE.md): the run-first persos (platforms, lifts) move before the rest, so Ed rides
          * and collides with them where they are this tick; then Ed, then the other persos */
         tc_cast_tick(cast, TC_ED_AI_TICK, m->sectors);
@@ -317,6 +363,7 @@ bool tc_main_tick(tc_main *m, tc_cast *cast, const tc_main_input *in, uint16_t *
         take_requests(m, cast);
     } else
         ed_step(m, TC_ED_AI_TICK);
+    end_frame(m, cast);
     memset(&m->tick, 0, sizeof(m->tick)); /* nothing of this tick's outlives it */
     tc_main_capture(m);
     return true;

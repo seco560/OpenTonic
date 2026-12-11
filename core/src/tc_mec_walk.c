@@ -740,6 +740,14 @@ static void ride(tc_mec_walk *w, tc_collision *world, const tc_ai_sphere_set *bo
     if (w->carrier >= 0 && (q = carrier_part(world, w->carrier, w->carrier_channel))) ride_local(w, q, heading, position);
 }
 
+/* A heading set from outside the mechanics (PROC 242 SetHeading, first person's look) stands on a carrier too: the front
+ * it keeps in the carrier's axes is this one, or the carry would turn the rider back to the last tick's. */
+void tc_mec_walk_face(tc_mec_walk *w, tc_collision *world, float heading) {
+    const tc_obstacle_part *q;
+    if (w->carrier >= 0 && (q = carrier_part(world, w->carrier, w->carrier_channel)))
+        w->carrier_front = tc_m34_vector(&q->inv, front_of(heading));
+}
+
 void tc_mec_walk_carry(tc_mec_walk *w, tc_collision *world, const tc_ai_sphere_set *body, float *heading, float dt,
                        tc_vec3 *position) {
     const tc_obstacle_part *q;
@@ -801,10 +809,56 @@ tc_vec3 tc_mec_walk_request_world(const tc_ai_card *card, const float *pr, float
     return tc_v3(x * speed, y * speed, 0);
 }
 
+/* Ice (a ground grip below 1; FUN_004c41c5, FUN_004c3e50): the ground takes the weight's part into it (the slope part
+ * stays), the wanted motion is scaled by grip^4 and friction -m grip^4 / dt x v brakes last frame's velocity, so each
+ * frame v = (1 - grip^4) v_old + slope dt + grip^4 wanted: Ed eases towards the wanted speed (grip 1: at once). grip^4
+ * is the exe's share per 1/30 s frame, converted to dt. */
+static void on_ice(tc_vec3 normal, float grip, float mass, tc_vec3 v_old, float dt, tc_vec3 *force, tc_vec3 *wanted) {
+    float g4 = tc_mec_per_frame(grip * grip * grip * grip, dt);
+    *force = tc_v3_sub(*force, tc_v3_scale(normal, tc_v3_dot(*force, normal)));
+    *force = tc_v3_add(*force, tc_v3_scale(v_old, -mass * g4 / dt));
+    *wanted = tc_v3_scale(*wanted, g4);
+}
+
+/* DNM_ClampVelocity_004c39f0: below 0.025 of kinetic energy, stop; never over 100 u/s. */
+static tc_vec3 clamped(tc_vec3 v, float mass) {
+    if (tc_v3_length_sq(v) * mass * 0.5f < 0.025f) return tc_v3(0, 0, 0);
+    return tc_v3_length_sq(v) > 10000 ? tc_v3_scale(v, 100 / tc_v3_length(v)) : v;
+}
+
+void tc_mec_glide_step(tc_mec_walk *w, const tc_ai_card *card, tc_mec_env env, tc_collision *world,
+                       const tc_ai_sphere_set *body, float heading, tc_vec3 wanted, float dt, tc_vec3 *position,
+                       tc_vec3 *velocity) {
+    float mass = card_f(card, 4, 1), grip = clamp01(w->ground_grip);
+    tc_vec3 force = env.gravity > 0 ? tc_v3(0, 0, -mass * env.gravity) : tc_v3(0, 0, 0);
+    const tc_obstacle_part *q;
+    if (!(mass > 0)) mass = 1;
+    if (!(dt > 0)) return;
+    if (!(tc_mec_walk_contacts(w) & 3)) {
+        wanted = tc_v3(0, 0, 0);
+    } else if (grip >= 1) {
+        force = *velocity = tc_v3(0, 0, 0);
+    } else {
+        on_ice(w->ground_normal, grip, mass, *velocity, dt, &force, &wanted);
+    }
+    *velocity = clamped(tc_v3_add(tc_v3_add(*velocity, tc_v3_scale(force, dt / mass)), wanted), mass);
+    if (velocity->x == 0 && velocity->y == 0 && velocity->z == 0) return;
+    if (w->report & 3) {
+        *position = tc_v3_add(*position, tc_v3_scale(*velocity, dt));
+    } else {
+        uint32_t bits = tc_mec_collide_move(w, NULL, world, body, heading, dt, position, velocity);
+        if ((bits & TC_MEC_ON_PERSO) == TC_MEC_ON_PERSO && w->other >= 0 && carrier_part(world, w->other, w->other_channel)) {
+            w->carrier = w->other;
+            w->carrier_channel = w->other_channel;
+        }
+    }
+    if (w->carrier >= 0 && (q = carrier_part(world, w->carrier, w->carrier_channel))) ride_local(w, q, heading, *position);
+}
+
 void tc_mec_walk_step(tc_mec_walk *w, const tc_ai_card *card, tc_mec_env env, tc_collision *world,
                       const tc_ai_sphere_set *body, float heading, tc_vec3 wanted, bool wanted_in_air,
                       const tc_vec3 *impulse, float dt, tc_vec3 *position, tc_vec3 *velocity) {
-    float mass = card_f(card, 4, 1), weight, energy;
+    float mass = card_f(card, 4, 1), weight;
     bool grounded = (tc_mec_walk_contacts(w) & 3) != 0;
     tc_vec3 force, v_old = impulse ? *impulse : *velocity, v;
     uint32_t before = w->report_prev, bits;
@@ -824,14 +878,7 @@ void tc_mec_walk_step(tc_mec_walk *w, const tc_ai_card *card, tc_mec_env env, tc
             force = tc_v3(0, 0, 0);
             if (!impulse) v_old = tc_v3(0, 0, 0);
         } else {
-            /* Ice: the ground takes the weight's part into it (the slope part stays), the wanted motion is scaled by
-             * grip^4 and friction -m grip^4 / dt x v brakes last frame's velocity, so each frame
-             * v = (1 - grip^4) v_old + slope dt + grip^4 wanted: Ed eases towards the wanted speed (grip 1: at once).
-             * grip^4 is the exe's share per 1/30 s frame, converted to dt. */
-            float g4 = tc_mec_per_frame(grip * grip * grip * grip, dt);
-            force = tc_v3_sub(force, tc_v3_scale(w->ground_normal, tc_v3_dot(force, w->ground_normal)));
-            force = tc_v3_add(force, tc_v3_scale(v_old, -mass * g4 / dt));
-            wanted = tc_v3_scale(wanted, g4);
+            on_ice(w->ground_normal, grip, mass, v_old, dt, &force, &wanted);
         }
         /* The ground press (FUN_004c41c5, DAT_004d3084 = -0.04): grounded by the step before but not by the last, the
          * wanted motion goes 0.04 into the ground (along its normal) this step, so a grounded perso touches its ground
@@ -840,11 +887,7 @@ void tc_mec_walk_step(tc_mec_walk *w, const tc_ai_card *card, tc_mec_env env, tc
     }
     v = tc_v3_add(tc_v3_add(v_old, tc_v3_scale(force, dt / mass)), wanted);
 
-    /* FUN_004c39f0: below 0.025 of kinetic energy, stop; never over 100 u/s */
-    energy = tc_v3_length_sq(v) * mass * 0.5f;
-    if (energy < 0.025f) v = tc_v3(0, 0, 0);
-    else if (tc_v3_length_sq(v) > 10000) v = tc_v3_scale(v, 100 / tc_v3_length(v));
-    *velocity = v;
+    *velocity = v = clamped(v, mass);
     w->moved = false;
     if (v.x == 0 && v.y == 0 && v.z == 0) {
         /* Standing: no move. Dynamics +0x38C (keep_reports) is 0 in the data for Ed (cavedoc, Land, sud0), so the
@@ -878,21 +921,32 @@ static void setup(collide_ctx *x, tc_mec_walk *w, const tc_ai_card *card, tc_col
     x->report_prev = w->report;
 }
 
+static uint32_t collide_move(collide_ctx *x, tc_vec3 *position, tc_vec3 *velocity) {
+    uint32_t bits;
+    x->start = *position;
+    x->target = tc_v3_add(*position, tc_v3_scale(*velocity, x->dt));
+    x->velocity = *velocity;
+    bits = collide(x);
+    x->w->report_prev = x->w->report;
+    x->w->report = bits;
+    *position = x->target;
+    *velocity = x->velocity;
+    return bits;
+}
+
 uint32_t tc_mec_collide_move(tc_mec_walk *w, const tc_ai_card *card, tc_collision *world, const tc_ai_sphere_set *body,
                              float heading, float dt, tc_vec3 *position, tc_vec3 *velocity) {
     collide_ctx x;
-    uint32_t bits;
     setup(&x, w, card, world, body, heading, dt);
     depenetrate(&x, position);
-    x.start = *position;
-    x.target = tc_v3_add(*position, tc_v3_scale(*velocity, dt));
-    x.velocity = *velocity;
-    bits = collide(&x);
-    w->report_prev = w->report;
-    w->report = bits;
-    *position = x.target;
-    *velocity = x.velocity;
-    return bits;
+    return collide_move(&x, position, velocity);
+}
+
+uint32_t tc_mec_sphere_move(tc_mec_walk *w, tc_collision *world, const tc_ai_sphere_set *body, float dt,
+                            tc_vec3 *position, tc_vec3 *velocity) {
+    collide_ctx x;
+    setup(&x, w, NULL, world, body, 0, dt);
+    return collide_move(&x, position, velocity);
 }
 
 bool tc_mec_resnap(tc_mec_walk *w, tc_collision *world, const tc_ai_sphere_set *body, float heading, float distance,

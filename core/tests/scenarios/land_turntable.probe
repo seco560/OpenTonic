@@ -1,0 +1,9 @@
+# Land's turntable: Ed stands on it, and the three targets shot one after another as it turns open the way beyond.
+Land value 0 90  run 14  place -8.2 -40.25 -34.5  tap action  run 1.4  firstperson
+sight SDO_Cible1 0 0 0  run 0.4  hold shoot  frames 3  release shoot  run 1.9
+sight SDO_Cible2 0 0 0  run 0.4  hold shoot  frames 3  release shoot  run 1.9
+sight SDO_Cible3 0 0 0  run 0.4  hold shoot  frames 3  release shoot  run 1.5
+expect NBD_PF_CibleSequence_01 b 3 3 all_three_hit
+run 12
+expect NBD_PF_CibleSequence_01 b 4 4 the_way_is_open
+expect ed b 87 87 Ed_free_again

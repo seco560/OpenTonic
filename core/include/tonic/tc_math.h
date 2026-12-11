@@ -31,6 +31,16 @@ static inline float tc_v3_dot(tc_vec3 a, tc_vec3 b) { return a.x * b.x + a.y * b
 static inline tc_vec3 tc_v3_cross(tc_vec3 a, tc_vec3 b) {
     return tc_v3(fmaf(a.y, b.z, -(a.z * b.y)), fmaf(a.z, b.x, -(a.x * b.z)), fmaf(a.x, b.y, -(a.y * b.x)));
 }
+/* v turned by a rotation vector (angle x axis). */
+static inline tc_vec3 tc_v3_rotate(tc_vec3 rot, tc_vec3 v) {
+    float angle = sqrtf(rot.x * rot.x + rot.y * rot.y + rot.z * rot.z), c, s;
+    tc_vec3 u, w;
+    if (!(angle > 1e-7f)) return v;
+    c = cosf(angle), s = sinf(angle);
+    u = tc_v3_scale(rot, 1 / angle);
+    w = tc_v3_cross(u, v);
+    return tc_v3_add(tc_v3_add(tc_v3_scale(v, c), tc_v3_scale(w, s)), tc_v3_scale(u, tc_v3_dot(u, v) * (1 - c)));
+}
 static inline float tc_v3_length_sq(tc_vec3 a) { return tc_v3_dot(a, a); }
 static inline float tc_v3_length(tc_vec3 a) { return sqrtf(tc_v3_dot(a, a)); }
 static inline float tc_v3_distance(tc_vec3 a, tc_vec3 b) { return tc_v3_length(tc_v3_sub(a, b)); }

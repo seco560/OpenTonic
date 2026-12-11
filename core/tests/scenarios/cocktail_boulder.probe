@@ -1,0 +1,30 @@
+# Glacier Cocktail's skaters: the guard beaten (here by force), the boulder comes down, three skaters come out on the ice;
+# Super Ed (B52) punches the boulder across it until all three are down (dsg6 of the first counts them), which sets the
+# platforms going. Before 2026-12-10 neither the boulder (card type 9) nor the skaters (type 12) moved as in the game.
+cock01 value 0 50  run 0.5
+place 18.8 -32 -99.1  run 2
+near SDO_GNPSauve 4  run 0.5  force SDO_GNPSauve 15  run 1  setdsg SDO_GNPSauve 6 1
+place 10 8 -99  run 27
+expect MAH_GrosseRoche3 z -97 -96 the_boulder_has_landed
+expect PAT_FrigoPatineur01 z -99.5 -99 the_skaters_on_the_ice
+expect PAT_FrigoPatineur01 b 0 0 skating
+force ed 52  run 3  place 11.0 7 -99  run 0.3  aim MAH_GrosseRoche3  run 0.5  hold forward  run 1  free  run 0.2  tap shoot  run 3
+force ed 52  run 3  place 11.0 7 -99  run 0.3  aim MAH_GrosseRoche3  run 0.5  hold forward  run 1  free  run 0.2  tap shoot  run 3
+force ed 52  run 3  place 11.0 7 -99  run 0.3  aim MAH_GrosseRoche3  run 0.5  hold forward  run 1  free  run 0.2  tap shoot  run 3
+force ed 52  run 3  place 11.0 7 -99  run 0.3  aim MAH_GrosseRoche3  run 0.5  hold forward  run 1  free  run 0.2  tap shoot  run 3
+force ed 52  run 3  place 11.0 7 -99  run 0.3  aim MAH_GrosseRoche3  run 0.5  hold forward  run 1  free  run 0.2  tap shoot  run 3
+force ed 52  run 3  place 11.0 7 -99  run 0.3  aim MAH_GrosseRoche3  run 0.5  hold forward  run 1  free  run 0.2  tap shoot  run 3
+force ed 52  run 3  place 11.0 7 -99  run 0.3  aim MAH_GrosseRoche3  run 0.5  hold forward  run 1  free  run 0.2  tap shoot  run 3
+force ed 52  run 3  place 11.0 7 -99  run 0.3  aim MAH_GrosseRoche3  run 0.5  hold forward  run 1  free  run 0.2  tap shoot  run 3
+force ed 52  run 3  place 11.0 7 -99  run 0.3  aim MAH_GrosseRoche3  run 0.5  hold forward  run 1  free  run 0.2  tap shoot  run 3
+force ed 52  run 3  place 11.0 7 -99  run 0.3  aim MAH_GrosseRoche3  run 0.5  hold forward  run 1  free  run 0.2  tap shoot  run 3
+force ed 52  run 3  place 11.0 7 -99  run 0.3  aim MAH_GrosseRoche3  run 0.5  hold forward  run 1  free  run 0.2  tap shoot  run 3
+force ed 52  run 3  place 11.0 7 -99  run 0.3  aim MAH_GrosseRoche3  run 0.5  hold forward  run 1  free  run 0.2  tap shoot  run 3
+force ed 52  run 3  place 11.0 7 -99  run 0.3  aim MAH_GrosseRoche3  run 0.5  hold forward  run 1  free  run 0.2  tap shoot  run 3
+force ed 52  run 3  place 11.0 7 -99  run 0.3  aim MAH_GrosseRoche3  run 0.5  hold forward  run 1  free  run 0.2  tap shoot  run 3
+force ed 52  run 3  place 11.0 7 -99  run 0.3  aim MAH_GrosseRoche3  run 0.5  hold forward  run 1  free  run 0.2  tap shoot  run 3
+force ed 52  run 3  place 11.0 7 -99  run 0.3  aim MAH_GrosseRoche3  run 0.5  hold forward  run 1  free  run 0.2  tap shoot  run 3
+expect PAT_FrigoPatineur01 dsg6 3 3 all_three_down
+place 10 8 -99  run 8
+expect JEZ_PfNeutre4 b 3 3 the_way_up_moves
+expect JEZ_PfNeutre09 b 3 3 and_the_next_platform

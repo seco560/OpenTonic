@@ -1,0 +1,19 @@
+# Cavedoc's corn room: the flying cob's speech, then its six hit points shot away with the blowpipe (his health kept up:
+# its grains are not dodged), its end, and the arch it held shut.
+cavedoc value 0 90  run 14  place 201 -58 1  run 3  tap jump  run 2  tap jump  run 2  tap jump  run 2
+until ed 87 10  run 1  tap action  run 1.5  firstperson
+hp ed 5  sight BNE_MechantBelDinde 0 0 1  run 0.4  hold shoot  frames 3  release shoot  run 3.2
+hp ed 5  sight BNE_MechantBelDinde 0 0 1  run 0.4  hold shoot  frames 3  release shoot  run 3.2
+hp ed 5  sight BNE_MechantBelDinde 0 0 1  run 0.4  hold shoot  frames 3  release shoot  run 3.2
+hp ed 5  sight BNE_MechantBelDinde 0 0 1  run 0.4  hold shoot  frames 3  release shoot  run 3.2
+hp ed 5  sight BNE_MechantBelDinde 0 0 1  run 0.4  hold shoot  frames 3  release shoot  run 3.2
+hp ed 5  sight BNE_MechantBelDinde 0 0 1  run 0.4  hold shoot  frames 3  release shoot  run 3.2
+hp ed 5  sight BNE_MechantBelDinde 0 0 1  run 0.4  hold shoot  frames 3  release shoot  run 3.2
+hp ed 5  sight BNE_MechantBelDinde 0 0 1  run 0.4  hold shoot  frames 3  release shoot  run 3.2
+hp ed 5  sight BNE_MechantBelDinde 0 0 1  run 0.4  hold shoot  frames 3  release shoot  run 3.2
+hp ed 5  sight BNE_MechantBelDinde 0 0 1  run 0.4  hold shoot  frames 3  release shoot  run 3.2
+expect BNE_MechantBelDinde hp 0 0 the_cob_is_beaten
+run 10
+expect ed b 87 87 Ed_free_again
+place 205.5 -24 2  run 2
+expect ed b 68 68 the_arch_takes_him

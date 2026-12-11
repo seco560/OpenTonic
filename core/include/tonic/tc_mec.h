@@ -183,6 +183,9 @@ typedef struct tc_mec_walk {
 } tc_mec_walk;
 
 void tc_mec_walk_reset(tc_mec_walk *w);
+/* His heading was set from outside the walk (PROC 242, the first-person look): while riding, the next carry turns him
+ * from this one, not from the one he had on the carrier. */
+void tc_mec_walk_face(tc_mec_walk *w, tc_collision *world, float heading);
 /* DNM_FollowCarrier_004a83d2, the start of every type 0 / 4 step while riding: the carrier's object has moved, so the
  * perso goes where it is in that object's axes now (the exe's hierarchy: world = carrier x local), turned with it
  * (heading: tc_player's), and that move is collided (flags 0: the carrier itself is passed through on the first
@@ -194,6 +197,12 @@ void tc_mec_walk_carry(tc_mec_walk *w, tc_collision *world, const tc_ai_sphere_s
 uint32_t tc_mec_walk_contacts(const tc_mec_walk *w);
 /* Request handler side for an air card (type 4, FUN_004b0f2a): forget the contacts. */
 void tc_mec_walk_air(tc_mec_walk *w);
+/* DNM_IntegrateType12_004a9d20, one step of a card type 12 (Suzy, cock01's skaters): it falls until it has touched
+ * ground, with its body against the world; from then on it goes by `wanted` at that height without any collision (the
+ * exe's shortcut for persos that only walk about). `velocity` in and out: last step's, for ice. */
+void tc_mec_glide_step(tc_mec_walk *w, const tc_ai_card *card, tc_mec_env env, tc_collision *world,
+                       const tc_ai_sphere_set *body, float heading, tc_vec3 wanted, float dt, tc_vec3 *position,
+                       tc_vec3 *velocity);
 /* Contact kinds (hit record +0x7A): a sphere against a triangle (FUN_00465b60), against a perso's sphere (3,
  * FUN_0046d600) or box (4, FUN_0046d8a0). */
 enum { TC_MEC_VERTEX = 0, TC_MEC_FACE = 1, TC_MEC_EDGE = 2, TC_MEC_SPHERE = 3, TC_MEC_BOX = 4 };
@@ -239,6 +248,12 @@ bool tc_mec_sweep(tc_collision *world, const tc_ai_sphere_set *body, float headi
  * softening on steep slopes and walls. Returns the bits. */
 uint32_t tc_mec_collide_move(tc_mec_walk *w, const tc_ai_card *card, tc_collision *world, const tc_ai_sphere_set *body,
                              float heading, float dt, tc_vec3 *position, tc_vec3 *velocity);
+/* The same for a perso whose collide set is one sphere at its origin (MEC_SweepSphere_0043d480): swept from where it
+ * is, as the exe does. tc_mec_collide_move first pushes the body out of what it overlaps (port: a state can bring in a
+ * bigger sphere set); this body never changes size, and north's flying coin, docked against the rock, was thrown 2.4
+ * units by that push as it left. */
+uint32_t tc_mec_sphere_move(tc_mec_walk *w, tc_collision *world, const tc_ai_sphere_set *body, float dt,
+                            tc_vec3 *position, tc_vec3 *velocity);
 /* MEC_004bf9f0: ground within distance below with normal . up >= min_cos -> stand 0.01 above it (report |= ground). */
 bool tc_mec_resnap(tc_mec_walk *w, tc_collision *world, const tc_ai_sphere_set *body, float heading, float distance,
                    float min_cos, tc_vec3 *position);

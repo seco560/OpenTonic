@@ -44,12 +44,13 @@ vec3 light() {
 // The level's linear fog (visual environment), applied to the displayed colour. By view depth, as the original's
 // driver (GLI_DRV_vComputeFogEffect: the projected vertex's z; docs/DECOMP.md "Read from GliDX6vr.dll"): none at
 // near, full from far. The camera's forward axis is up x right (tc_viewer_frame: up = right x forward).
-vec3 fogged(vec3 rgb) {
-    if (u.fog.z < 0.5 || u.fog.y <= u.fog.x) return rgb;
+// fog_share: how much of the surface's own colour is left.
+float fog_share() {
+    if (u.fog.z < 0.5 || u.fog.y <= u.fog.x) return 1.0;
     float depth = dot(vWorld - u.eye.xyz, cross(u.camUp.xyz, u.camRight.xyz));
-    float t = clamp((depth - u.fog.x) / (u.fog.y - u.fog.x), 0.0, 1.0) * u.fog.w;  // w: faded in or out
-    return mix(rgb, u.fogColor.rgb, t);
+    return 1.0 - clamp((depth - u.fog.x) / (u.fog.y - u.fog.x), 0.0, 1.0) * u.fog.w;  // w: faded in or out
 }
+vec3 fogged(vec3 rgb) { return mix(rgb, u.fogColor.rgb, 1.0 - fog_share()); }
 
 #ifndef FLAT
 // Water sheen (TC_FLAG_WATER; water_sheen in Shaders.metal): upward faces of a water material get a Fresnel sky
@@ -78,7 +79,8 @@ vec4 water_sheen() {
 
 void main() {
 #ifdef FLAT
-    outColor = vec4(fogged(pow(clamp(vec3(0.7) * light(), 0.0, 1.0), vec3(1.0 / u.gamma))), 1.0);
+    // no texture: the light itself, as both games' drivers draw it. The port's earlier look: x 0.7.
+    outColor = vec4(fogged(pow(clamp(vec3(u.lighting == 0u ? 1.0 : 0.7) * light(), 0.0, 1.0), vec3(1.0 / u.gamma))), 1.0);
 #else
     vec4 c = texture(tex, vUV);
     float a = c.a;
@@ -94,8 +96,9 @@ void main() {
     } else if ((f.flags & 1u) != 0u && c.a < ALPHA_REF) {
         discard;
     }
-    vec3 rgb = c.rgb * light();
-    if ((f.flags & 8u) != 0u) {
+    bool added = (f.flags & 512u) != 0u;  // TC_FLAG_ADDITIVE: the texture itself, unlit, over the additive pipeline
+    vec3 rgb = added ? c.rgb : c.rgb * light();
+    if ((f.flags & 8u) != 0u && !added) {
         vec4 w = water_sheen();
         rgb += w.rgb;
         if (f.coverage == 0u) a = max(a, w.a);
@@ -103,6 +106,7 @@ void main() {
     rgb = pow(clamp(rgb, 0.0, 1.0), vec3(1.0 / u.gamma));
     a *= vAlpha;             // a perso's fade (such draws come in the blended pass)
     // a custom sky (TCX_FLAG_ROUND_CAMERA, drawn round the camera far off): beyond the level's fog, not in it
-    outColor = vec4((f.flags & 256u) != 0u ? rgb : fogged(rgb), a);
+    // added surfaces fade out into the fog
+    outColor = vec4(added ? rgb * fog_share() : (f.flags & 256u) != 0u ? rgb : fogged(rgb), a);
 #endif
 }

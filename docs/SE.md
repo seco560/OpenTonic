@@ -102,12 +102,12 @@ tie, floating hands and feet).
   other levels, grips are clamped to >= 0.001 so no walking level turns into a sliding one.
 - **Minimal CAST** on Totalski (no cast persos): main actor and main alias in the donor's numbering, so the ski
   camera and the fix-Ed alias work as on retail.
-- **SE persos** are props: posed and looping their initial animation (PRSO). None runs its AI (`cast.select` and
-  `ai.light_persos` return nothing for SE), except on the outro since 2026-11-05 ("The outro" below).
+- **SE persos** run their own scripts on every level since 2026-12-11 ("The level persos run" below; from 2026-11-05
+  only the outro's and the items, the rest looping props).
 - **Loading screens:** the disc's are named cock, ski, sud...; the converter copies them under the level names. The
   disc has none for outro (the exe picks them by level name, not the scripts), so retail's Outro.png stands in.
 - **Not there:** level changes (no portals), SE sounds and music of its own (the retail audio folder is used, by
-  level name), lightmaps, sprites checked only in passing, the SE intro/credits.
+  level name), lightmaps, the SE intro/credits.
 
 ## Checks (headless, 2026-11-04, on the real files/out after tools/convert_files.sh)
 
@@ -567,6 +567,42 @@ castcheck passes on all 11 SE levels; retail checks unchanged (castcheck on fres
 only PROC 72 no longer listed as skipped). Not ported: the inventory itself (`Proc_AddObjectInInventory`: the item
 just leaves), the SE's sounds, `Proc_DisplayChrono` (SE Totalski's World, every frame: a race timer?). **Not seen in
 the app.**
+
+## Cut-outs and added textures (read 2026-12-11)
+
+From the SE exe (MAID3DVR.EXE), one rule each (ttlv.py `surface()`, gf.py `color_keyed`):
+- **"NZ" textures without alpha** are cut out: texels near the black key are not drawn (550 records: the guards'
+  moustaches and bow ties, the Viking's organ). Until then they drew as black boxes. Port choice: `momie\mom_chaiROUnz` too,
+  as in retail.
+- **Flag 0x20 ("_AD")**: added to what is behind, unlit (184 records: fire, gas, the rainbow river): .ttlv surface flag
+  `TC_FLAG_ADDITIVE` (bit 9, always with TRANSPARENT). The port's water sheen is left off them.
+- **Flag 0x8**: alpha blend.
+- **Untextured surfaces** draw the light itself in both games (a white glove is white). The port multiplied it by 0.7,
+  which also dulled retail's untextured parts: they are brighter now.
+
+Seen in the app on all 11 levels (contact sheets of every drawn model, not every second sheet). CrazyTown not re-exported.
+
+## The level persos run (2026-12-11)
+
+1183 SE persos (spawn templates included) on 11 levels run their own scripts. What it took, all in the converter (the core has no SE case):
+- **SE Ed is read as retail Ed** (`tools/ttre/se_ed.py`, the table with its reasons): the scripts force, read and test SE
+  Ed by his own numbering; 27 behaviours and reflexes, 12 dsgvars, the mode value 4 (flying, retail's 17) and 14 input
+  entries become retail Ed's. What has no counterpart is left out and counted at the end of each `_cast.txt`.
+- **References**: families (+0xC, as retail), sectors, water surfaces, particle sources, perso dsgvars. Not fonts (3 uses).
+- **Run-time templates**: the spawn list is at retail's place in the .gpt. Ed's bee and splash take the donor level's id,
+  by which the borrowed .ttai names them (`cast.se_numbers`).
+- **The engine's lists**: .gpt +0x2930 (cameras) and +0x2954 (always awake, World last); no run-first list.
+- **Mechanics**: perso +8 is the dynamics record itself (null: none). **The ID cards have another layout** and types from 9 up
+  are one higher than retail's (`level.SE_CARDS`); read raw they gave walkers wrong slopes and no walk (pyramide's mummy
+  held Ed for good). Type 13 (sud0's sud_pf only) has no counterpart.
+- **Inventory**: the SE's objects are empty; retail's slots by family, a hive = 20 bees (`se_ed.INVENTORY`).
+- Own ZDR zones and the collide sets' real priorities are used.
+- **Port choices**: the outro is as it was; on Totalski the persos run but may not touch Ed (`SE_HANDS_OFF`: the skier takes
+  over by place there); arches, level changers, cheat readers and the levels' extra cameras stay out.
+
+**Checks (headless):** forcecheck on 11 levels: 141 persos speak to Ed, 43 take him from in front and all 43 let him go.
+castcheck: popcorn machines, buttons and pits work. **Not seen in the app yet.** Open items: docs/BUGS.md "Special Edition
+scripts, open".
 
 ## Crazy Town (2026-11-15): the cut level, rebuilt
 **What survives (read).** No level: neither disc has a Crazy Town snapshot, geometry, collision, scripts or loading

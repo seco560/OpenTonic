@@ -234,7 +234,8 @@ split is in the converter (about 30 `d.se` branches). "Merging" means the conver
 model as retail's, so the core needs no SE cases.
 
 **What the SE export leaves out today** (each a `d.se` branch in tools/ttre):
-- which persos run: only the items and save points (SE_ITEM_FAMILIES, SE_SAVE_MODELS) and the outro's actors;
+- ~~which persos run~~, ~~script references~~ **done 2026-12-11 (steps 3 and 5)**: docs/SE.md "The level persos run". Left:
+  step 4 (sounds and animation events), fonts, the SE camera scripts;
 - ~~collide sets~~ **done 2026-11-22 (step 1)**: the SE's set is 0x34 bytes (the heap header before each reads 0xE
   dwords, itself included): the same eight lists, then u8 +0x30 priority, +0x31 meets persos; no diameter, single
   sphere or floor_ok (retail's additions; level.collide_tail). Its ZDE zones read as retail's; its ZDM spheres did not

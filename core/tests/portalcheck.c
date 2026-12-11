@@ -258,8 +258,9 @@ typedef struct game_result {
     int looked_back;       /* with look_away: the shot dropped while the player turned its camera */
     float turned;          /* ... how far its eye moved meanwhile (it orbits the look point) */
     float teleport_at;
-    int arrivals;          /* times Ed was forced into his teleport arrival B67 (2026-11-18: north's zone teleports did it
-                              again and again; the fix Ed's model, the same on every retail level) */
+    int arrivals;          /* times Ed went into his teleport arrival, B67 then B63 (2026-11-18: north's zone teleports did
+                              it again and again; the fix Ed's model, the same on every retail level). Since 2026-12-10
+                              PROC 8's restart, at the end of the frame that forces B67, starts him at B63 at once */
     float free_at;         /* after the teleport, when he is his own again: out of B15 / B102 / B63 / B67; -1 never */
     char level[64];
     tc_vec3 end;
@@ -376,7 +377,7 @@ static int in_game_at(const char *dir, const char *name, int op, const char *lev
         }
         if (e->ai.state == 228) res->saw_228 = 1;
         if (e->ai.state == 229 && res->teleport_at >= 0) res->saw_229 = 1;
-        if ((int)e->ai.normal.behaviour != last_beh && e->ai.normal.behaviour == 67) res->arrivals++;
+        if ((e->ai.normal.behaviour == 67 || e->ai.normal.behaviour == 63) && last_beh != 67 && last_beh != 63) res->arrivals++;
         if (res->teleport_at >= 0 && res->free_at < 0 && e->ai.normal.behaviour != 15 && e->ai.normal.behaviour != 102 &&
             e->ai.normal.behaviour != 63 && e->ai.normal.behaviour != 67)
             res->free_at = t;

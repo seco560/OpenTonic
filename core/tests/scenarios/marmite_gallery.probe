@@ -1,0 +1,13 @@
+# The cooking pot's shooting gallery: four targets in order, each within 3 to 4 s of the one before, open the two gates.
+# The crates it waits for (JET_GenTotalCaisse's 3) are set here, not gathered.
+marmite value 0 90  run 14  setdsg JET_GenTotalCaisse 3 1
+place -64 -130 5  run 1.6  tap action  run 1.5  firstperson
+sight MAD_JCible1 0 0 0  run 0.5  hold shoot  frames 3  release shoot  run 1.2
+expect MAD_Gen_cibles b 3 3 first_hit
+sight MAD_JCible2 0 0 0  run 0.4  hold shoot  frames 3  release shoot  run 1.2
+expect MAD_Gen_cibles b 4 4 second_hit
+sight MAD_Jcible3 0 0 0  run 0.4  hold shoot  frames 3  release shoot  run 1.2
+expect MAD_Gen_cibles b 5 5 third_hit
+sight MAD_Jcible4 0 0 0  run 0.4  hold shoot  frames 3  release shoot  run 5
+expect MAD_Gen_cibles b 6 6 gallery_won
+expect MAD_Gen_cibles dsg4 1 1 gates_told_to_open
