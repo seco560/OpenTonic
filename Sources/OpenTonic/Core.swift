@@ -58,6 +58,20 @@ final class Level {
     }
 }
 
+/// The SSX courses' best times (tc_viewer_set_course_record, custom gameplay): milliseconds per level, kept across
+/// launches in UserDefaults ("courseRecord.<level>"; none: no record yet, the first run shows only its own clock).
+enum CourseRecords {
+    private static func key(_ level: String) -> String { "courseRecord.\(level)" }
+    static func handIn(_ v: UnsafeMutablePointer<tc_viewer>, level: String) {
+        tc_viewer_set_course_record(v, UInt32(clamping: UserDefaults.standard.integer(forKey: key(level))))
+    }
+    /// After a live frame: a run that beat the record (or the first to finish) is kept.
+    static func keep(_ v: UnsafeMutablePointer<tc_viewer>, level: String) {
+        var ms: UInt32 = 0
+        if tc_viewer_take_course_record(v, &ms) { UserDefaults.standard.set(Int(ms), forKey: key(level)) }
+    }
+}
+
 /// The core's viewer (tc_viewer.h): cameras, play mode (Ed's AI from the .ttai next to the .ttlv, or the simple
 /// controller), settings and the per-frame draw list. Keeps its level alive.
 final class Viewer {
@@ -103,6 +117,7 @@ final class Viewer {
             let hr = hud.withUnsafeBytes { tc_viewer_set_hud(v, $0.baseAddress, hud.count) }
             if hr != TC_OK { print("hud.tthd: \(String(cString: tc_result_string(hr)))") }
         }
+        CourseRecords.handIn(v, level: level.name)
     }
 
     deinit { tc_viewer_free(raw); raw.deallocate() }

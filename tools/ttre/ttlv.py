@@ -54,6 +54,7 @@ Chunks, in file order (* = only when the level has one; every other chunk is req
         marmite's spray, Ed's bubbles.
   SPOT* where a restart may put Ed and the camera back (spots(); retail only): u16 n, u16 0, n x { u16 kind (1 Ed, 2 the
         camera), u16 sector (0xFFFF none), f32 position[3], f32 heading }, in the dynamic world's order.
+  CPRB* the ZDM zones the cast's COND 30 sweeps, where its scripts ask it (cast.probes_chunk)
   CAST* the level persos whose own AI the core runs, their families' states and state animations (cast.py has the
         layout). Their PRSO entries hold a part for every object those animations show (channel 0xFFFF: not in the
         initial animation).
@@ -84,6 +85,9 @@ Chunks, in file order (* = only when the level has one; every other chunk is req
               LevelData.sound_rolloffs)
           u16 n_sectors (= SECT's), u16 0, n_sectors x { u16 n, n x u16 sector } (its +0x70 sound list's entries of value
               0: the objects in those sectors are not heard while the listener is in it)
+  SSEV* the sectors' sound events (the Special Edition: its music and ambiences; docs/SE.md "Music"; reader
+        core/src/tc_level.c): u16 n_sectors (= SECT's), u16 0, n_sectors x { u16 n, n x { u16 sector left (0xFFFF: any),
+        u16 the core's sound event } }: sent when the main character goes from that sector into this one
   SCNX* a hint scene's way out (2026-11-18; speech.py Table.exits; reader core/src/tc_level.c): u16 n, u16 0,
         n x { u16 speaker behaviour, u16 0, f32 point[3] }: entered after its line, the core walks Ed to the point
   SPIK* the sound events that play one of several clips at random (2026-11-18; tools/ttre/sfx.py random_events; reader
@@ -531,16 +535,16 @@ def write(data, path, tex_root='files/out/Textures', persos=True, ed_donor=None,
             donor_anims = [n.decode() for n in _anim_names(anims)]
 
     n_sets = max((len(getattr(so, 'color_sets', ())) for so in data.walk()), default=1)
-    lais, cmec = [], None
+    lais, cmec, cprb = [], None, None
     for a in ai.light_persos(data) if n_sets > 1 else ():
         body, unresolved = ai.export(a, None)
         if unresolved:
             data.warnings.append(f'light perso {a.perso[1]:#x}: unresolved script references {unresolved}')
         lais.append(struct.pack('<I', len(body)) + body + b'\0' * (-len(body) % 4))
     if cast_list:
-        cast_body, listing, cmec = cast.chunk(data, cast_list, prso_index, family_cache,
-                                              donor_head=cast_body[:8] if cast_body else None,
-                                              retail_ed=retail_ed)  # se.donor_cast's ids
+        cast_body, listing, cmec, cprb = cast.chunk(data, cast_list, prso_index, family_cache,
+                                                    donor_head=cast_body[:8] if cast_body else None,
+                                                    retail_ed=retail_ed)  # se.donor_cast's ids
         with open(os.path.splitext(path)[0] + '_cast.txt', 'w', encoding='utf-8') as f:
             f.write(f'{len(cast_list)} persos run their AI; left out: {cast_skipped}\n' + '\n'.join(listing) + '\n')
     spch = data.speech().chunk() if persos else None
@@ -549,6 +553,7 @@ def write(data, path, tex_root='files/out/Textures', persos=True, ed_donor=None,
     fog = data.fog() or (0.0, 0.0, (0.0, 0.0, 0.0))
     texs = struct.pack('<I', len(tex_paths)) + b''.join(struct.pack('<H', len(tp.encode())) + tp.encode() for tp in tex_paths)
     mesh = struct.pack('<I', len(meshes)) + b''.join(fitted_surface(m) + geometry(m) for m in meshes.values())
+    ssev_chunk = ssev(data, sect.sectors) if data.se else None
     out = [('LEVL', struct.pack('<I5f', max(1, n_sets), fog[0], fog[1], *fog[2])),
            ('LMAP', struct.pack('<H', len(atlas_rel.encode())) + atlas_rel.encode()) if atlas_rel else None,
            ('LAIS', struct.pack('<HH', len(lais), 0) + b''.join(lais)) if lais else None,
@@ -558,6 +563,7 @@ def write(data, path, tex_root='files/out/Textures', persos=True, ed_donor=None,
            ('CAST', cast_body) if cast_body else None,  # this level's cast, else the one passed in
            ('INVT', invt(data, retail_ed)) if cast_body else None,
            ('CMCS', cmec) if cmec else None,
+           ('CPRB', cprb) if cprb else None,
            ('PCOL', pcol) if pcol else None,
            ('PZDR', pzdr) if pzdr else None,
            ('WAYS', ai.ways_chunk(data)) if persos else None,
@@ -567,6 +573,7 @@ def write(data, path, tex_root='files/out/Textures', persos=True, ed_donor=None,
            ('SCNX', scnx) if scnx else None,
            ('EDIT', struct.pack('<I', 1)) if data.se else None,
            ('SND3', snd3(data, sect.sectors)) if not data.se else None,
+           ('SSEV', ssev_chunk) if ssev_chunk else None,
            ('SPIK', picks(data)),
            ('LITE', lite(data, sect.sectors, list(meshes.values()) + lite_parts + (lite_ed if edpl is not None else []),
                          donor_lite)),
@@ -628,6 +635,22 @@ def snd3(data, sectors):
     out.append(struct.pack('<2H', len(sectors), 0))
     out += [struct.pack(f'<H{len(s.sound_muted)}H', len(s.sound_muted), *s.sound_muted) for s in sectors]
     return b''.join(out)
+
+
+def ssev(data, sectors):
+    """The SSEV chunk (module docstring), or None when no sector has any event the core knows."""
+    from . import se_sound, sfx
+    at = se_sound.level_ids(data)
+    rows, n = [], 0
+    for s in sectors:
+        got = []
+        for left, loc in s.sound_events:
+            e = at(sfx.mem_address(loc), data.un('I', loc)[0])
+            if e is not None and e <= 0xFFFF:
+                got.append((0xFFFF if left is None else left, e))
+        rows.append(struct.pack(f'<H{2 * len(got)}H', len(got), *(v for pair in got for v in pair)))
+        n += len(got)
+    return struct.pack('<2H', len(sectors), 0) + b''.join(rows) if n else None
 
 
 ZONE_OBJECT = 0x8000  # PCOL object numbers from here are the perso's own ZDR zones (zone k = object & 0x7FFF)

@@ -250,9 +250,17 @@ final class Sfx {
     }
     private var folder: URL?
 
-    /// Reads the event table and the sounds from `audioDir`/sfx (once per folder).
-    func load(audioDir: URL) {
+    /// The first event of the Special Edition's own (tools/ttre/se_sound.py SE_SOUND), up to the core's launches.
+    private static let specialEdition = 24576..<0xF000
+    /// The Special Edition's music and ambience events (events.tsv 'music' / 'ambience'): a track of audio/music, played
+    /// by `Music` (tools/ttre/se_sound.py; docs/SE.md "Music").
+    private static func isTheme(_ what: String) -> Bool { what == "music" || what == "ambience" }
+
+    /// Reads the event table and the sounds from `audioDir`/sfx (once per folder). The Special Edition's own sounds are
+    /// decoded with the first level of it (`specialEdition`): Retail never plays them.
+    func load(audioDir: URL, specialEdition: Bool) {
         let dir = audioDir.appendingPathComponent("sfx")
+        defer { if specialEdition { decodeSpecialEdition(dir) } }
         guard dir != folder else { return }
         folder = dir
         mixer.stopAll()  // no voice reads the old samples from here on
@@ -265,14 +273,8 @@ final class Sfx {
         let rows = text.split(separator: "\n").filter { !$0.hasPrefix("#") }
             .map { $0.split(separator: "\t", omittingEmptySubsequences: false).map(String.init) }
             .filter { $0.count >= 4 && Int($0[0]) != nil }
-        // On all the cores, as the good resampler takes over a second on one and this holds up the first level.
-        let files = Array(Set(rows.filter { $0[1] != "voice" }.map { $0[2] }.filter { !$0.isEmpty }))
-        var decoded = [UnsafeBufferPointer<Float>?](repeating: nil, count: files.count)
-        decoded.withUnsafeMutableBufferPointer { out in
-            nonisolated(unsafe) let out = out  // each iteration writes its own element
-            DispatchQueue.concurrentPerform(iterations: files.count) { out[$0] = Sfx.decode(dir.appendingPathComponent(files[$0])) }
-        }
-        for (file, sound) in zip(files, decoded) { sounds[file] = sound }
+        decodeAll(rows.filter { $0[1] != "voice" && !Sfx.isTheme($0[1]) && !Sfx.specialEdition.contains(Int($0[0])!) }
+            .map { $0[2] }, in: dir)
         for c in rows {
             table[Int(c[0])!] = Event(file: c[2], what: c[1], sound: sounds[c[2]], volume: Float(c[3]) ?? 1,
                                        stops: c.count > 4 ? Int(c[4]) : nil, follow: c.count > 5 && c[5] == "1",
@@ -281,6 +283,24 @@ final class Sfx {
         mixer.dolby = dolby
         mixer.volume = volume
         startEngine()
+    }
+
+    /// Files into `sounds`, those not there yet. On all the cores, as the good resampler takes over a second on one and
+    /// this holds up the first level.
+    private func decodeAll(_ names: [String], in dir: URL) {
+        let files = Array(Set(names.filter { !$0.isEmpty && sounds[$0] == nil }))
+        var decoded = [UnsafeBufferPointer<Float>?](repeating: nil, count: files.count)
+        decoded.withUnsafeMutableBufferPointer { out in
+            nonisolated(unsafe) let out = out  // each iteration writes its own element
+            DispatchQueue.concurrentPerform(iterations: files.count) { out[$0] = Sfx.decode(dir.appendingPathComponent(files[$0])) }
+        }
+        for (file, sound) in zip(files, decoded) { sounds[file] = sound }
+    }
+
+    private func decodeSpecialEdition(_ dir: URL) {
+        let waiting = table.filter { Sfx.specialEdition.contains($0.key) && $0.value.sound == nil && !Sfx.isTheme($0.value.what) }
+        decodeAll(waiting.map(\.value.file), in: dir)
+        for (event, row) in waiting { table[event]?.sound = sounds[row.file] }
     }
 
     /// A file's samples: mono, at `sampleRate`. Nil: it can't be read (the event stays silent).
@@ -360,8 +380,15 @@ final class Sfx {
                 voice.samples = base
                 voice.count = speech.count
                 voice.speech = true
+            } else if Sfx.isTheme(e.what) {
+                if let folder { Music.shared.playTheme(e.file, ambience: e.what == "ambience", volume: e.volume,
+                                                       audioDir: folder.deletingLastPathComponent()) }
+                continue
             } else if e.what == "stop" {
-                if let target = e.stops { mixer.stopLoop(target, from: source) }
+                if let target = e.stops {
+                    if let t = table[target], Sfx.isTheme(t.what) { Music.shared.stopTheme(ambience: t.what == "ambience") }
+                    mixer.stopLoop(target, from: source)
+                }
                 continue
             } else if let sound = e.sound, let base = sound.baseAddress {
                 voice.samples = base

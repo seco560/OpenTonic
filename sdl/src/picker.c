@@ -129,7 +129,7 @@ void picker_open(picker *p, gpu *g, const char *folder, const char *thumbnails, 
     p->intro_text = gpu_text(g, "Play Intro Video", text_scale, &p->intro_w, &p->intro_h);
     p->random_text = gpu_text(g, "Random Stage", text_scale, &p->random_w, &p->random_h);
     p->replays_text = gpu_text(g, "Replays", text_scale, &p->replays_w, &p->replays_h);
-    p->controls_text = gpu_text(g, "Controls (F1)", text_scale, &p->controls_w, &p->controls_h);
+    p->controls_text = gpu_text(g, "Controls (F12)", text_scale, &p->controls_w, &p->controls_h);
     p->back_text = gpu_text(g, "< Main Menu", text_scale, &p->back_w, &p->back_h);
     p->left_text = gpu_text(g, "<", text_scale + 1, &p->left_w, &p->left_h);
     p->right_text = gpu_text(g, ">", text_scale + 1, &p->right_w, &p->right_h);

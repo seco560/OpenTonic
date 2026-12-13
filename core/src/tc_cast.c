@@ -477,10 +477,12 @@ static tc_result init_actor(tc_cast *c, tc_cast_actor *a) {
     p->globals = &c->globals;
     p->level_name = c->main ? c->main->level_name : NULL; /* LevelIs (COND 62): the level, as for the main actor */
     p->world_id = c->level->cast.world;
+    tc_cine_camera_reset(&p->camera, (a->entry->flags2 & TC_CAST2_CAMERA) != 0, TC_CAST2_CAMERA_MODE(a->entry->flags2));
     p->ways = c->level->ways.waypoint_count ? &c->level->ways : NULL;
     p->own_ways = tc_ways_of(&c->level->ways, e->id);
     p->each = cast_each;
     p->spawn = cast_spawn;
+    p->probe = e->probes ? tc_cast_probe : NULL;
     p->family_type = e->family_type;
     p->active = e->active != 0 && !(e->flags & TC_CAST_SPAWN); /* a template: out until instanced (cast_spawn) */
     p->dead = e->dead != 0;
@@ -520,8 +522,13 @@ static tc_result start_actor(tc_cast *c, tc_cast_actor *a) {
 }
 
 /* The main actor's links the cast gives him (tc_cast_init). */
+/* Ed's family number: 0, as it always was in the port (playtested). A 2026-12-11 change to 1 was reverted on 2026-12-12:
+ * with it SE guards no longer took his blows. */
+#define ED_FAMILY 0
+
 static void link_main(tc_cast *c, tc_ai_perso *main) {
     const tc_level *l = c->level;
+    main->family_type = ED_FAMILY;
     main->find = cast_find;
     main->find_user = c;
     main->self_id = c->main_id;
@@ -585,7 +592,8 @@ void tc_cast_attach_main(tc_cast *c, tc_ai_perso *ai, tc_mec_dyn *dyn, tc_player
         tc_cast_entry *e = &c->main_entry;
         memset(e, 0, sizeof(*e));
         e->id = (uint16_t)c->main_id;
-        e->prso = e->family = e->family_type = 0xFFFF;
+        e->prso = e->family = 0xFFFF;
+        e->family_type = ED_FAMILY;
         e->sector = TC_SECTOR_NONE;
         e->active = e->mechanics = e->animation = 1;
         e->flags = TC_CAST_ALWAYS_AWAKE;
@@ -637,6 +645,7 @@ tc_result tc_cast_init(tc_cast *c, const tc_level *l, tc_ai_perso *main) {
     uint32_t i, n = 0;
     memset(c, 0, sizeof(*c));
     c->globals.powers = TC_AI_POWERS_ALL; /* port: every power from the start (tc_ai.h) */
+    tc_cine_reset(&c->globals.cine);
     c->globals.pick_checkpoint = true; /* the level's arrival saves (GAM_Initeng_0040de70's "Auto save") */
     c->globals.lives = 3; /* a new game's (the user, 2026-11-12; the exe's start value is not read); a level change carries them */
     c->globals.inv = d->inv; /* the inventory objects (PROC 142, FUNC 95-97) */
@@ -1053,6 +1062,7 @@ static void keep_alias(tc_cast *c);
 void tc_cast_step_first(tc_cast *c, float dt, const tc_sectors *s, uint16_t main_sector) {
     keep_alias(c); /* once, before the first tick */
     c->main_sector = main_sector;
+    c->globals.cine.clock_ms += (uint32_t)lroundf(1000 * dt);
     begin_step(c);
     step_pass(c, true, dt, s, main_sector);
 }
@@ -1301,6 +1311,14 @@ bool tc_cast_placed_position(const tc_cast *c, int32_t id, tc_vec3 *out) {
     return false;
 }
 
+const tc_cine_camera *tc_cast_shown_camera(const tc_cast *c) {
+    int32_t id = c->globals.cine.owner;
+    const tc_ai_perso *p;
+    if (id <= 0 || (uint32_t)id >= c->id_count || c->by_id[id] < 0 || (uint32_t)c->by_id[id] >= c->count) return NULL;
+    p = c->actors[c->by_id[id]].ai;
+    return p && p->camera.is_camera ? &p->camera : NULL;
+}
+
 const tc_cast_actor *tc_cast_actor_of(const tc_cast *c, uint32_t prso) {
     if (!c || !c->by_prso || prso >= c->level->perso_count || c->by_prso[prso] < 0) return NULL;
     return &c->actors[c->by_prso[prso]];
@@ -1426,6 +1444,7 @@ void tc_cast_restart(tc_cast *c) {
     restart_sectors(c);
     /* the engine's cinematic camera, as a level starts: no shot's target nor lens outlives the scene that asked for it */
     c->globals.cam_mode = 0, c->globals.cam_perso = c->globals.cam_target = 0, c->globals.cam_focal = 0;
+    tc_cine_reset(&c->globals.cine);
     for (i = 0; i < c->count; i++) restart_actor(c, &c->actors[i]);
     for (i = 0; i < c->ghost_count; i++) { /* the level's own; the fix's camera is the main actor's (tc_ed_ai_restart) */
         tc_cast_ghost_perso *g = &c->ghosts[i];

@@ -310,6 +310,19 @@ static void update_sectors(tc_viewer *v) {
     if (v->sectors && v->game) tc_main_track_sector(&v->game->main);
 }
 
+void tc_viewer_inventory(const tc_viewer *v, tc_inventory *inv) {
+    memset(inv, 0, sizeof(*inv));
+    if (v->level) inv->edition = v->level->edition ? 1 : 0;
+    if (!v->game) return;
+    snprintf(inv->level, sizeof(inv->level), "%s", v->game->level_name);
+    if (v->sectors) snprintf(inv->sector, sizeof(inv->sector), "%s", tc_sectors_name(v->sectors, tc_viewer_main_sector(v)));
+    if (v->game->has_cast) {
+        memcpy(inv->values, v->game->cast.globals.values, sizeof(inv->values));
+        inv->powers = v->game->cast.globals.powers;
+        inv->valid = true;
+    }
+}
+
 uint16_t tc_viewer_main_sector(const tc_viewer *v) {
     if (!v->sectors || !v->game) return TC_SECTOR_NONE;
     return tc_game_main(v->game).sector;
@@ -362,6 +375,7 @@ void tc_viewer_update(tc_viewer *v, float dt) {
     if (v->rec) tc_rec_frame_in(v->rec, v, dt);
     update_frame(v, dt);
     game_menu_hud(v, dt);
+    if (v->game) tc_game_sector_sounds(v->game); /* the sectors' sound events (.ttlv SSEV: the SE's music) */
     if (v->game) tc_game_pick_sounds(v->game); /* the events that play one of their clips at random (.ttlv SPIK) */
     if (v->rec) tc_rec_frame_out(v->rec, v, dt);
     TC_PROF_END(TC_PZ_UPDATE, prof);

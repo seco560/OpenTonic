@@ -48,7 +48,7 @@ struct PadPressReader {
 /// pad, A on an Xbox one. Polled once a frame by the renderer, before tc_viewer_update.
 @MainActor final class Gamepad {
     /// What the app does rather than the viewer: Start = the game menu (Esc; a playback: back to the list), Select = the
-    /// controls, R3 = play / free-fly, L2 = recentre the camera, the touchpad = mark this moment in the recording (F9),
+    /// inventory (F1; `controls` names it still), R3 = play / free-fly, L2 = recentre the camera, the touchpad = mark this moment in the recording (F9),
     /// Cross = pause a playback, Triangle = the close-up camera (5); press: one of the face buttons went down. The debug
     /// menu is the keyboard's (F4). The HUD's auto-hide (D-pad right before) is the game menu's OPTIONS now.
     enum Command { case levelSelect, controls, togglePlay, recenter, firstPerson, closeup, press, mark, pausePlayback, photo }

@@ -96,6 +96,20 @@ static bool forces_fall(const tc_ai_model *m) {
     return false;
 }
 
+/* Where a marker takes him: the middle of its first ZDD zone's first primitive (the SE's lie beside the perso), else half
+ * a unit above the perso. A box is entered a unit under its top, as he falls in. */
+static tc_vec3 marker_place(const tc_cast_actor *a) {
+    const tc_cast_zone_prim *q = a->entry->zone_count && a->entry->zones[0].count ? a->entry->zones[0].prims : NULL;
+    const float *m = a->entry->zone_inverse;
+    tc_vec3 at;
+    if (!q) return tc_v3_add(a->ai->position, tc_v3(0, 0, 0.5f));
+    at = q->a;
+    if (q->kind == 8) at = tc_v3((q->a.x + q->b.x) / 2, (q->a.y + q->b.y) / 2, fmaxf(q->b.z - 1, (q->a.z + q->b.z) / 2));
+    at = tc_v3(at.x - m[3], at.y - m[7], at.z - m[11]); /* a rotation's inverse is its transpose */
+    return tc_v3(m[0] * at.x + m[4] * at.y + m[8] * at.z, m[1] * at.x + m[5] * at.y + m[9] * at.z,
+                 m[2] * at.x + m[6] * at.y + m[10] * at.z);
+}
+
 static void save_draws(tc_viewer *v) {
     uint32_t count, opaque;
     const tc_view_draw *d = tc_viewer_draws(v, &count, &opaque);
@@ -308,16 +322,20 @@ static void level(const char *dir, const char *name) {
     { /* Dying: Ed's hit points to 0; his scripts (death, the cover, GameAction0 or the 'death' level) and the port's
        * respawn (tc_ed_ai) must bring him back playing within 15 s */
         uint32_t f2, back = 0;
+        const bool skier = strcmp(name, "Totalski") == 0 || strcmp(name, "skymap") == 0;
         tc_player_teleport((tc_player *)tc_viewer_player(&v), start, 0);
         run(&v, 1, 0);
         c->main->hit_points = 0;
-        if (strcmp(name, "Totalski") == 0 || strcmp(name, "skymap") == 0) tc_ai_force_behaviour(c->main, 9); /* the
-            skier dies by crashing with no hit points (B9 -> B16 -> B15) */
+        if (skier) tc_ai_force_behaviour(c->main, 9); /* he dies by crashing with no hit points (B9 -> B16 -> B15) */
         for (f2 = 0; f2 < 60 * 15 && !back; f2++) {
             frame(&v);
             if (f2 > 60 && v.game->phase == TC_GP_PLAY && c->main->hit_points > 0) back = f2;
         }
         run(&v, 2, 0);
+        if (skier) { /* he sits at the start gate again (B2), until Jump */
+            run(&v, 0.1f, 1u << TC_VA_JUMP);
+            run(&v, 3, 0);
+        }
         moved = best_run(&v);
         printf("  died: back playing after %.1f s (HP %d, behaviour %u), then ran %.1f\n", back / 60.0,
                (int)c->main->hit_points, (unsigned)c->main->normal.behaviour, (double)moved);
@@ -492,8 +510,8 @@ static void level(const char *dir, const char *name) {
     printf("  info  Ed %s after the visits\n", moved > 2 ? "runs" : "does not run");
     /* Falling into a pit (docs/NOTES.md "Falling into pits"): the invisible markers allowed to force Ed that are not
      * always awake are the holes of nothingness (ZOR_LesTrousDeNeantCestBonMangezEn), plus north's World below z -105. Ed
-     * dropped half a unit above one must be put into his falling death (B60: falling, B77's 1000 ms, the cover) within
-     * 1 s, covered within 1.2 s of it whether or not he lands (carota and Land have pit floors 8-18 below their markers,
+     * dropped into one's zone must be put into his falling death (B60: falling, B77's 1000 ms, the cover) within
+     * 1 s, covered within 1.2 s of it, or of his landing when that comes first (R28) (carota and Land have pit floors 8-18 below their markers,
      * in his own sector's collision list: the original's data), and back playing; twice for the first marker (each
      * fires once and takes itself out; the respawn brings it back: tc_cast_respawn). In a fresh viewer: the visits
      * above leave Ed anywhere, even stepping into a portal. */
@@ -504,7 +522,7 @@ static void level(const char *dir, const char *name) {
     for (i = 0; i <= c->count; i++) {
         const tc_cast_actor *a = i < c->count ? &c->actors[i] : NULL;
         tc_vec3 at;
-        uint32_t f, fell_at = 0, covered_at = 0, back_at = 0, landed = 0;
+        uint32_t f, fell_at = 0, covered_at = 0, back_at = 0, landed = 0, struck_at = 0, limit;
         char what[160];
         static int second_fall;
         if (i == 0) second_fall = 0;
@@ -512,7 +530,7 @@ static void level(const char *dir, const char *name) {
             if (!(a->entry->flags & TC_CAST_MAY_FORCE_MAIN) || (a->entry->flags & TC_CAST_ALWAYS_AWAKE) ||
                 a->entry->prso != 0xFFFF || !a->ai->active || cast_portal(&v, a->entry->id) || !forces_fall(&a->model))
                 continue;
-            at = tc_v3_add(a->ai->position, tc_v3(0, 0, 0.5f));
+            at = marker_place(a);
         } else if (strcmp(name, "north") == 0 && lv.edition == 0) { /* retail north (the SE's is another map) */
             at = tc_v3(0, 0, -100); /* World's R0: z < -105 */
         } else continue;
@@ -520,6 +538,7 @@ static void level(const char *dir, const char *name) {
         for (f = 0; f < 60 * 12 && !back_at; f++) {
             frame(&v);
             if (!fell_at && c->main->normal.behaviour == 60) fell_at = f + 1;
+            if (fell_at && !covered_at && !struck_at && c->main->normal.behaviour == 102) struck_at = f + 1;
             if (fell_at && !covered_at && v.game->phase != TC_GP_PLAY) covered_at = f + 1;
             if (fell_at && !covered_at && (c->main->contacts & (TC_AI_CONTACT_GROUND | TC_AI_CONTACT_SLOPE))) landed++;
             if (covered_at && v.game->phase == TC_GP_PLAY && c->main->hit_points > 0) back_at = f + 1;
@@ -530,7 +549,10 @@ static void level(const char *dir, const char *name) {
                landed, back_at / 60.0);
         snprintf(what, sizeof(what), "falling into the pit (%s %u): the falling death, the cover after 1 s, then back",
                  a ? "marker" : "World", a ? (unsigned)a->entry->id : 0);
-        check(fell_at && fell_at <= 60 && covered_at && covered_at - fell_at <= 72 && back_at, what);
+        /* His falling reflex (R28), when he lands before the 1000 ms are up: B102, the landing state 141 to its end
+         * (1.2 s), then B73 and the cover */
+        limit = struck_at ? struck_at - fell_at + 84 : 72;
+        check(fell_at && fell_at <= 60 && covered_at && covered_at - fell_at <= limit && back_at, what);
         run(&v, 1, 0);
         if (a && !second_fall) { second_fall = 1; i--; } /* the same pit again */
     }

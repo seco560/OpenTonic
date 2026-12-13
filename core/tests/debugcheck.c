@@ -226,6 +226,28 @@ int main(int argc, char **argv) {
         v.debug.all_levels = false;
     }
 
+    /* the values' page: each slot named; Doc's six things complete; every level's tings and spades full */
+    {
+        int16_t saved[31];
+        int k, ok = 1;
+        tc_ai_globals *gl = &((tc_cast *)tc_viewer_cast(&v))->globals;
+        memcpy(saved, gl->values, sizeof saved);
+        check(!strcmp(tc_debug_value_name(0), "the bees") && !strcmp(tc_debug_value_name(6), "Doc's spring") &&
+                  !strcmp(tc_debug_value_name(19), "cock01 tings") && !strcmp(tc_debug_value_name(26), "Land spades"),
+              "the save values are named (the bees, Doc's things, each level's tings and spades)");
+        v.debug.page = TC_DEBUG_VALUES;
+        v.debug.row[TC_DEBUG_VALUES] = (uint8_t)(TC_DEBUG_ROW_FLAGS + 31 + TC_DEBUG_ACT_DOC_FULL);
+        tap(&v, TC_VA_ACTION);
+        for (k = 1; k <= 6; k++) ok &= gl->values[k] == 6;
+        check(ok, "Doc's six things: all complete (6 each)");
+        v.debug.row[TC_DEBUG_VALUES] = (uint8_t)(TC_DEBUG_ROW_FLAGS + 31 + TC_DEBUG_ACT_BONUS_FULL);
+        tap(&v, TC_VA_ACTION);
+        check(gl->values[7] == 20 && gl->values[8] == 10 && gl->values[25] == 20 && gl->values[26] == 10 &&
+                  gl->values[27] == saved[27],
+              "every level's tings and spades: full (Totalski to Land, 20 and 10)");
+        memcpy(gl->values, saved, sizeof saved);
+    }
+
     /* reload: the last row of the powers' page */
     v.debug.page = TC_DEBUG_POWERS;
     v.debug.row[TC_DEBUG_POWERS] = (uint8_t)(tc_debug_row_count(TC_DEBUG_POWERS) - 1);

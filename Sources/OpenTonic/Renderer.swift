@@ -606,6 +606,7 @@ import TonicCore
         } else {
             tc_viewer_update(v, dt)
             Sfx.shared.play(v)
+            if let name = viewer?.level.name { CourseRecords.keep(v, level: name) }
         }
         Sfx.shared.update(v)  // the sounds heard from somewhere: where their emitters are now
 

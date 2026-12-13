@@ -210,6 +210,12 @@ typedef struct tc_cast_collide {
     tc_ai_sphere_set *bodies;
     tc_zde_set zde;              /* its ZDE zones and their activation per state (none: no zones) */
 } tc_cast_collide;
+/* A perso's whole ZDM list, the zones no state turns on with them (.ttlv CPRB; the scripts' zone N is zones[N - 1]): what
+ * COND 30 sweeps ahead of it (the Special Edition's guards: their parts up in front, at the sides and behind). */
+typedef struct tc_cast_probes {
+    uint16_t count;
+    tc_ai_sphere_set *zones;
+} tc_cast_probes;
 /* A ZDD zone of a cast perso (COND 13): spheres (kind 7: a centre, b.x radius) and boxes (8: a min, b max) in its axes. */
 #define TC_CAST_ZONE_PRIMS 8
 typedef struct tc_cast_zone_prim { uint32_t kind; tc_vec3 a, b; } tc_cast_zone_prim;
@@ -234,6 +240,7 @@ typedef struct tc_cast_entry {
     /* .ttlv CMEC: its collide set (tc_cast_data.collides; never NULL: none is tc_cast_no_collide, a radius of -1, no
      * bodies, no zones) */
     const tc_cast_collide *collide;
+    const tc_cast_probes *probes; /* CPRB; NULL: none (its scripts never ask COND 30) */
     uint16_t family_type;        /* CMEC: its family's index (std game +0; what T22 nodes hold), 0xFFFF unknown */
 } tc_cast_entry;
 extern const tc_cast_collide tc_cast_no_collide;
@@ -258,6 +265,9 @@ extern const tc_cast_collide tc_cast_no_collide;
                                      "The directors' shots") */
 #define TC_CAST2_DYNAMICS 4u      /* flags2: it has dynamics: the engine moves and places it (tools/ttre/cast.py
                                      _has_dynamics); without, its states' ID cards mean nothing */
+#define TC_CAST2_CAMERA 8u         /* flags2: a camera of the level's own (perso +0x10's record), which a script can give the
+                                     view to (tc_cine.h); TC_CAST2_CAMERA_MODE: the mode its record starts with */
+#define TC_CAST2_CAMERA_MODE(flags2) ((int16_t)((flags2) >> 12))
 #define TC_CAST_TABLES 32u        /* the entry carries its scripts' strings and constant vectors (tables_size, tables) */
 /* A perso's inventory object (perso +0x34 -> { u16 amount, i16 slot }; .ttlv INVT): picked up, `amount` goes onto
  * save value `slot` (PROC 142, 0x419310). */
@@ -281,6 +291,8 @@ typedef struct tc_cast_data {
     tc_ai_card *cards;
     uint16_t collide_count;      /* .ttlv CMEC: the persos' collide sets (tc_cast_entry.collide) */
     tc_cast_collide *collides;
+    uint16_t probe_count;
+    tc_cast_probes *probes;      /* the entries' (CPRB) */
 } tc_cast_data;
 
 /* .ttlv SPCH (tools/ttre/speech.py; docs/ENGINE.md "Speech"): the level's dialogues and the engine's font FontLips. */

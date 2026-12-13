@@ -54,6 +54,8 @@ typedef struct tc_collision {
     int32_t self, ignore;
     uint8_t self_priority;
     bool self_meets;
+    bool self_skips_zones;       /* port, the camera's sweep from Ed outwards: no perso's own ZDR zones (nothing draws them;
+                                  * the sight test keeps the eye off the drawn perso) */
 } tc_collision;
 
 typedef struct tc_hit {

@@ -120,6 +120,13 @@ final class MenuView: MTKView, MTKViewDelegate {
 
     func show(_ screen: tc_menu_screen) { tc_menu_show(state, screen) }
 
+    /// The inventory over a level: what it shows (tc_viewer_inventory), then its first page.
+    func showInventory(_ inventory: tc_inventory) {
+        var inv = inventory
+        tc_menu_set_inventory(state, &inv)
+        tc_menu_show(state, TC_MS_INVENTORY)
+    }
+
     override var acceptsFirstResponder: Bool { true }
 
     // The pointer: over a choice selects it, a click takes it, a right click goes back.
@@ -183,6 +190,7 @@ final class MenuView: MTKView, MTKViewDelegate {
         case 124: press(TC_MI_RIGHT)
         case 36, 76: if !event.isARepeat { press(TC_MI_CONFIRM) }  // Return, Enter
         case 53: if !event.isARepeat { press(TC_MI_BACK) }         // Esc
+        case 122: if !event.isARepeat { press(TC_MI_PAGE) }        // F1: the inventory's next page
         case 51, 117: press(TC_MI_ERASE)                           // Delete, forward delete
         default:
             if naming {
@@ -214,7 +222,7 @@ final class MenuView: MTKView, MTKViewDelegate {
         guard let pass = currentRenderPassDescriptor, let drawable = currentDrawable,
               let cmd = queue.makeCommandBuffer(), let enc = cmd.makeRenderCommandEncoder(descriptor: pass) else { return }
         enc.setRenderPipelineState(pipeline)
-        // the layers: a picture over the whole viewport, uv per corner (0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right)
+        // the layers: a picture over its rect, uv per corner (0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right)
         var n: UInt32 = 0
         if let layers = tc_menu_layer_list(state, &n) {
             for k in 0..<Int(n) {
@@ -224,8 +232,10 @@ final class MenuView: MTKView, MTKViewDelegate {
                 else { continue }
                 let uv = withUnsafeBytes(of: l.uv) { Array($0.bindMemory(to: Float.self)) }
                 let c = dim ? SIMD4<Float>(0, 0, 0, l.alpha) : SIMD4<Float>(1, 1, 1, l.alpha)
+                let r = l.rect
                 let corner = { (i: Int, x: Float, y: Float) in Vertex(position: [x, y], uv: [uv[2 * i], uv[2 * i + 1]], color: c) }
-                var verts = [corner(0, 0, 0), corner(1, 1, 0), corner(2, 0, 1), corner(1, 1, 0), corner(3, 1, 1), corner(2, 0, 1)]
+                var verts = [corner(0, r.0, r.1), corner(1, r.2, r.1), corner(2, r.0, r.3), corner(1, r.2, r.1), corner(3, r.2, r.3),
+                             corner(2, r.0, r.3)]
                 enc.setVertexBytes(&verts, length: MemoryLayout<Vertex>.stride * verts.count, index: 0)
                 enc.setFragmentTexture(tex, index: 0)
                 enc.setFragmentSamplerState(repeatSampler, index: 0)
@@ -257,7 +267,7 @@ final class MenuView: MTKView, MTKViewDelegate {
 }
 
 /// The gamepad in the menu: the D-pad or the left stick move (held: repeating), Cross / A confirms, Circle / B goes back,
-/// Triangle / Y erases (a letter, a game), Start confirms.
+/// Triangle / Y erases (a letter, a game), Start confirms, Select turns the inventory's page.
 struct MenuPad {
     private var pressed: [ObjectIdentifier: Bool] = [:]
     private var presses = PadPressReader()  // Start: its own handler's presses (Gamepad.swift PadPresses)
@@ -284,6 +294,7 @@ struct MenuPad {
         if cross || start { out.append(TC_MI_CONFIRM) }
         if changed(pad.buttonB) == true { out.append(TC_MI_BACK) }
         if changed(pad.buttonY) == true { out.append(TC_MI_ERASE) }
+        if let select = pad.buttonOptions, presses.pressed(select) { out.append(TC_MI_PAGE) }  // Select: the inventory's page
         return out
     }
 

@@ -912,3 +912,32 @@ than 11.05 to him (the scripts' 11.15), the eye above his feet; before, 0.03 fro
   falling in a shaft, one thin opening). camcheck: no failures; viewcheck's recentre passes.
 - **Next:** pyramide's and cock01's remaining 4 % (not traced yet: run the rig with PER_SPOT=1, then TRACE_SPOT); the rig
   places Ed on non-standing spots too (water, falls): filter or keep as is; a look at the climb on screen.
+
+### Cameras the scripts drive (2026-12-11; the Special Edition's cast; `tc_cine.h`)
+
+Two ways of directing. Retail's cast asks the fix camera's own script for a shot (its dsg39: "The directors' shots"). The
+Special Edition's cast calls the exe's camera module itself; Retail's never does. The primitives are the same in both exes:
+- **PROC 161** ChangeCamera gives the view to another camera standing in the level, or back to the main one.
+- **PROC 177** the mode (0 follow, 2 locked, 3 stay where it is and turn, 5 a pair, 6 watch), **180** its target.
+- **PROC 183** puts it at a place at once; **META 30 / 31** send it to a place / a waypoint and wait until it is there.
+- **PROC 186 / 187** the second perso of a pair and its framing (`FUN_004a6b20`, `FUN_004a6d90`): Ed and the guard he fights.
+- **COND 75 / 76 / 82, FUNC 75, PROC 103** read it back (who has the viewport, in which mode; sight of a perso).
+
+`tc_cine` keeps what those calls leave; `tc_viewer_camera.c` shows it under the same rules as Retail's directors: the player
+may take the camera back, transitions glide, the zoom is never blocked. Port choice: META 30's speed (0.5 to 1.6 s by the
+distance; the exe's mechanics carry it). Not modelled, and counted as skipped: the module's fine settings (PROC 163, 165, 170-173, 182, 184,
+192: distances, speeds, offsets, angles), as the follow camera is the port's own. Seen in the
+app as pictures only (pyramide's switch, Land's opening), not played yet.
+
+**The main camera on somebody else than Ed** (PROC 180 in follow mode; `follow_other`): Land's opening holds Ed for 5 s and points the
+camera at a guard dropping in, 70 units away. It used to stay behind Ed; now it glides there, follows the guard and comes
+back. Port choice: the exe's follow turns behind him, this one keeps the side it came from. Only on levels with cameras of
+their own (`TC_CAST2_CAMERA`): Retail's Transit and cavedoc leave a target set for 12 to 16 s while the camera follows Ed.
+Measured over a 6 minute walk of every level: never in Retail; in the SE only Land, 6.7 s at the longest, never stuck.
+To judge: as the second guard walks up, he fills the picture for a moment before the cut back.
+
+**The eye on Ed's head in a fight (fixed, both editions):** the port sweeps the camera's sphere from Ed outwards. A perso's own ZDR
+zones stop every mover whatever its priority, so a guard's invisible body zone at Ed's head stopped the eye there at once (7
+units in one frame). That sweep now leaves zones out (`tc_collision.self_skips_zones`); the sight test still keeps the eye
+off the drawn perso. Measured over 20 s beside 8 SE guards: 6 snaps before, 0 after, 1 ordinary pull-in left; 3 retail
+guards, camcheck's figures and 60 s on all 33 retail levels unchanged.

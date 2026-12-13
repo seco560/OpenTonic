@@ -54,6 +54,17 @@ void tc_viewer_set_hud_auto_hide(tc_viewer *v, bool on) {
 
 bool tc_viewer_hud_auto_hide(const tc_viewer *v) { return v->game && v->game->hud.auto_hide; }
 
+void tc_viewer_set_course_record(tc_viewer *v, uint32_t ms) {
+    if (v->game) v->game->course_record = ms;
+}
+
+bool tc_viewer_take_course_record(tc_viewer *v, uint32_t *ms) {
+    if (!v->game || !v->game->course_record_new) return false;
+    v->game->course_record_new = false;
+    *ms = v->game->course_record;
+    return true;
+}
+
 bool tc_viewer_hud(tc_viewer *v, float aspect, tc_view_hud *out) {
     tc_game *p = v->game;
     tc_hud *hud;
@@ -79,12 +90,13 @@ bool tc_viewer_hud(tc_viewer *v, float aspect, tc_view_hud *out) {
         max[k] = (uint8_t)(top < 0 ? 0 : top > 255 ? 255 : top);
     }
     tc_hud_build(hud, g, points, max, true, aspect > 0 ? aspect : 4.0f / 3);
-    { /* custom gameplay's start text (tcx.h: the SSX courses have no scripts to show the game's), in FontLips as
-       * Totalski's scripts show it */
-        tc_ai_hud_slot extra;
-        if (tcx_hud_slot(p->custom, &extra)) {
-            extra.font = tc_hud_font_rank(hud, "FontLips");
-            tc_hud_add_slot(hud, &extra, aspect > 0 ? aspect : 4.0f / 3);
+    { /* custom gameplay's start text and a course's clocks (tcx.h: the SSX courses have no scripts to show the game's);
+       * the text in FontLips as Totalski's scripts show it, the clocks in their texts' font */
+        tc_ai_hud_slot extra[4];
+        uint32_t n = tcx_hud_slots(p->custom, extra, 4), j;
+        for (j = 0; j < n; j++) {
+            if (extra[j].kind == TC_AI_HUD_STRING) extra[j].font = tc_hud_font_rank(hud, "FontLips");
+            tc_hud_add_slot(hud, &extra[j], aspect > 0 ? aspect : 4.0f / 3);
         }
     }
     if (!hud->quad_count) return false;

@@ -12,7 +12,11 @@ import collections
 
 from . import ai
 
-DOT, MAIN_ACTOR = 12, 5  # Operator_Dot(perso, member) and the MainActor keyword (retail's numbers: ai.se_translate)
+# Script nodes, by retail's numbers (ai.se_translate): Operator_Dot(perso, member), the MainActor keyword, If and Then ...
+DOT, MAIN_ACTOR, IF, THEN = 12, 5, 0, 1
+COND, OR, NOT, IN_BEHAVIOUR = 1, 1, 2, 56
+PROC, FORCE_BEHAVIOUR = 4, 237
+BEHAVIOUR = 32  # a node's type: its ref names one
 
 # SE behaviour or reflex -> retail's. Not here = no counterpart: a force of it is left out (Reader.left_out).
 BEHAVIOURS = {
@@ -33,6 +37,8 @@ BEHAVIOURS = {
     'B61': 'B34',    # works a lever one way (the SE's state 172, retail's 143)
     'B62': 'B35',    # ... and the other (171, 142)
     'B69': 'B41',    # the extra hit point's cheer
+    'B71': 'B15',    # sud0's barge Doc talks to him: the SE's turns to him and stays within 2.6 (its R28 walks him after
+                     # the Doc beyond 6); retail has no such one: held where he stands, until the Doc's B0 / R0
     'B82': 'B47',    # takes hold of a stick (dsg 40 - 41 from the target)
     'B84': 'B49',    # lets go of it
     'B87': 'B51',    # presses the target's button
@@ -42,11 +48,16 @@ BEHAVIOURS = {
     'B96': 'B60',    # falls into nothing
     'R0': 'R0',      # his play reflex
     'R2': 'R2',      # in the air
+    'R28': 'R4',     # with B71
     'R4': 'R4',      # none: nothing hurts or moves him
 }
 # B59 is retail's B32, not its neighbour B30 (a jump): both put the mode back to 0 and play the way out of aim.
-# Left out on purpose: B52 / R24 (skiing: the mode zones switch to the skier, se.mode_zones), B71 / R28 (follows Doc's
-# barge on sud0), B5 (the second half of B4), B58 (puts the target in the inventory: PROC 142 does it here).
+# Left out on purpose: B52 / R24 (skiing: the mode zones switch to the skier, se.mode_zones), B5 (the second half of B4), B58 (puts the target in the inventory: PROC 142 does it here).
+
+# SE B96 is one rule over its own clock: forced again while he falls, it goes on. Retail's B60 is a schedule that starts
+# over (its clock too), then goes through the others here until he is put back: so it is forced only outside them
+# (pyramide's Gun_GenPierre2 forces it every frame he is in its zone, and he lands inside: he never came back).
+FALLING = ('B96', (60, 77, 73, 102, 99))
 
 # SE dsgvar -> retail's. Not here = no counterpart: it reads 0, a write to it is dropped (NO_DSGVAR).
 DSGVARS = {
@@ -95,6 +106,12 @@ GENERATED = ('LOL_Actor1', 'DS3_Actor1')
 NO_DSGVAR = 0xFFFF  # out of any perso's range: the core reads 0 there and drops what is written
 
 
+def _set_depth(nodes, depth):
+    for n in nodes:
+        n.depth = depth
+        _set_depth(n.children, depth + 1)
+
+
 class RetailEd:
     """What the SE export needs of the retail level its Ed comes from (se.donor): his AI model, his buttons' order (the
     .ttai's) and the ids his scripts name the generated persos by."""
@@ -123,7 +140,9 @@ class Reader:
         self.ed = d.perso_in_fix[0][0]
         self.left_out = collections.Counter()
         self._names = ai.AI(d, self.ed).beh_names
-        self.behaviours = {loc: int(BEHAVIOURS[name][1:]) | (0x10000 if name[0] == 'R' else 0)
+        self.falls = {loc for loc, name in self._names.items() if name == FALLING[0]}
+        self.behaviours = {('retail Ed', k): k for k in FALLING[1]}  # what _once names
+        self.behaviours |= {loc: int(BEHAVIOURS[name][1:]) | (0x10000 if name[0] == 'R' else 0)
                            for loc, name in self._names.items() if name in BEHAVIOURS}
 
     def buttons(self, a):
@@ -140,10 +159,29 @@ class Reader:
         return out
 
     def translate(self, a):
-        """Rewrites, in place, the dsgvars of Ed a perso's scripts name and the values they give or compare his mode to."""
+        """Rewrites, in place, the dsgvars of Ed a perso's scripts name, the values they give or compare his mode to, and
+        his fall (FALLING)."""
         for b in a.behaviours:
             for script in b.scripts + ([b.schedule] if b.schedule else []):
                 self._walk(a, script)
+                self._once(script)
+
+    def _once(self, statements):
+        """Each ForceBehaviour(Ed, SE B96) under an If that he is not falling already."""
+        for i in reversed(range(len(statements))):
+            n = statements[i]
+            self._once(n.children)
+            if not (n.type == PROC and n.param == FORCE_BEHAVIOUR and n.children[1].ref in self.falls):
+                continue
+            who, depth = n.children[0], n.depth
+            test = None
+            for k in FALLING[1]:
+                one = ai.Node(COND, IN_BEHAVIOUR, 0, children=[
+                    ai.Node(who.type, who.param, 0, who.ref), ai.Node(BEHAVIOUR, 0, 0, ('retail Ed', k))])
+                test = ai.Node(COND, OR, 0, children=[test, one]) if test else one
+            guard = [ai.Node(0, IF, 0, children=[ai.Node(COND, NOT, 0, children=[test])]), ai.Node(0, THEN, 0, children=[n])]
+            _set_depth(guard, depth)
+            statements[i:i + 1] = guard
 
     def _is_ed(self, n):
         return (n.type == 24 and n.ref == self.ed) or (n.type == 0 and n.param == MAIN_ACTOR)

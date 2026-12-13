@@ -59,6 +59,8 @@ typedef struct tcx_host {
     bool may_start;                  /* a new action may start (playing, not first person, no level change, Ed main) */
     bool at_start;                   /* the skier waits at the start for the player's Jump (.ttai AUTO 2, the HUD on) */
     bool covered;                    /* the screen is covered (the host's cover is done) */
+    uint32_t record_ms;              /* the course's best time, kept by the app between plays (tc_viewer_set_course_record);
+                                        0: none yet */
 } tcx_host;
 
 /* What a frame asks of the host. */
@@ -66,6 +68,7 @@ typedef struct tcx_events {
     bool cover;                      /* cover the screen now (Shoot in a course's finish) */
     const char *level;               /* covered: on to this level (NULL: none) ... */
     const char *place, *camera_place; /* ... Ed and the camera at these places of it */
+    uint32_t record_ms;              /* a run just reached the finish faster than record_ms (or the first): its time, ms */
 } tcx_events;
 
 /* The prompt in a course's finish (tcx_prompt), and its key: Shoot, not Action, which slows the skier down (the user,
@@ -107,13 +110,18 @@ void tcx_play_free(tcx_play *x);
  * character's slot to the car (tc_main_take(m, tcx_character(), x)), whose frames (from this one on) hop him in, drive,
  * and hop him out on Action, giving the slot back when he lands.
  * A course's finish (CRSE): Ed in its field shows the prompt (tcx_prompt); Shoot there asks for the cover (out->cover),
- * and once the host says the screen is covered, the level and places the way back leads to (out->level ...). */
+ * and once the host says the screen is covered, the level and places the way back leads to (out->level ...).
+ * A course's clock (the user, 2026-12-12: a timer on the SSX courses, the record shown from the second run on): it runs
+ * from the player's Jump at the start (without a start: from the first frame; held back or paused, it stops) until he first reaches the finish
+ * field; then out->record_ms when that beats h->record_ms. */
 bool tcx_update(tcx_play *x, const tcx_host *h, float dt, tcx_events *out);
 /* The prompt to show this frame (TCX_FINISH_PROMPT), NULL none. */
 const char *tcx_prompt(const tcx_play *x);
-/* The start text to show this frame as a HUD text slot (the game's "Press 'Jump' to start", as Totalski's scripts show
- * it: blinking, in a window), its font left to the host (FontLips). false: none. */
-bool tcx_hud_slot(const tcx_play *x, tc_ai_hud_slot *slot);
+/* The HUD text slots to show this frame, at most max (returns how many): the start text (the game's "Press 'Jump' to
+ * start", as Totalski's scripts show it: blinking, in a window; a string, its font left to the host: FontLips), and on a
+ * course the clocks as the game shows the wild canyon's (skymap's WSki, Proc_DisplayChrono): this run's at y -2.8 (text
+ * 5, IA_CHRONOVALUE, whose font they take) and the record below it at y -3.2 (text 6, IA_CHRONOVALUE2), once there is one. */
+uint32_t tcx_hud_slots(const tcx_play *x, tc_ai_hud_slot *slots, uint32_t max);
 /* The car Ed is in, as the main character: its brain (tc_brain.h: frame, camera_target, status, abort; self: the
  * tcx_play), for tc_main_take. */
 const tc_brain_ops *tcx_character(void);
@@ -164,7 +172,10 @@ static inline bool tcx_update(tcx_play *x, const tcx_host *h, float dt, tcx_even
     return false;
 }
 static inline const char *tcx_prompt(const tcx_play *x) { (void)x; return NULL; }
-static inline bool tcx_hud_slot(const tcx_play *x, tc_ai_hud_slot *slot) { (void)x, (void)slot; return false; }
+static inline uint32_t tcx_hud_slots(const tcx_play *x, tc_ai_hud_slot *slots, uint32_t max) {
+    (void)x, (void)slots, (void)max;
+    return 0;
+}
 static inline const tc_brain_ops *tcx_character(void) { return NULL; }
 static inline bool tcx_holds_action(const tcx_play *x) { (void)x; return false; }
 static inline bool tcx_holds_shoot(const tcx_play *x) { (void)x; return false; }

@@ -389,6 +389,86 @@ static void gunsight(const char *dir) {
     stop(&g);
 }
 
+/* Custom gameplay's HUD slots this frame: the start text (a string) into *text_slot, and how many clocks with text t
+ * (5 this run's, 6 the record's), the last one's value into *value. */
+static bool start_text_slot(tc_viewer *v, tc_ai_hud_slot *text_slot) {
+    tc_ai_hud_slot s[4];
+    uint32_t n = tcx_hud_slots(tc_viewer_custom(v), s, 4), j;
+    for (j = 0; j < n; j++)
+        if (s[j].kind == TC_AI_HUD_STRING) {
+            *text_slot = s[j];
+            return true;
+        }
+    return false;
+}
+
+static int clock_slots(tc_viewer *v, uint16_t t, int32_t *value) {
+    tc_ai_hud_slot s[4];
+    uint32_t n = tcx_hud_slots(tc_viewer_custom(v), s, 4), j;
+    int count = 0;
+    for (j = 0; j < n; j++)
+        if (s[j].kind == TC_AI_HUD_CLOCK && s[j].text == t) {
+            count++;
+            *value = s[j].value;
+        }
+    return count;
+}
+
+/* An SSX course's clocks (the user, 2026-12-12): none at the start without a record; after Jump this run's runs (text 5,
+ * y -2.8 as skymap's); the app's record shows under it (text 6); reaching the finish stops the clock and hands a better
+ * time back once (tc_viewer_take_course_record), a worse one not. */
+static void course_clocks(game *g, const char *what) {
+    char text[240], shown[16] = "";
+    int32_t first = -1, later = -1, record = -1, stopped = -1, after = -1;
+    uint32_t taken = 0, again = 0;
+    bool took, took_again, none_at_start = clock_slots(&g->v, 5, &first) == 0 && clock_slots(&g->v, 6, &record) == 0;
+    tc_vec3 end;
+    tc_ai_hud_slot slot;
+    tc_viewer_set_action(&g->v, TC_VA_JUMP, true);
+    frames(&g->v, 4);
+    tc_viewer_set_action(&g->v, TC_VA_JUMP, false);
+    frames(&g->v, 30);
+    clock_slots(&g->v, 5, &first);
+    frames(&g->v, 60);
+    clock_slots(&g->v, 5, &later);
+    if (later >= 0) {
+        memset(&slot, 0, sizeof(slot));
+        slot.kind = TC_AI_HUD_CLOCK;
+        slot.active = 1;
+        slot.font = 0xFF;
+        slot.value = later;
+        tc_hud_slot_text(&g->v.game->hud, &slot, 0, 0, shown, sizeof shown);
+    }
+    tc_viewer_set_course_record(&g->v, 3600000);
+    frames(&g->v, 1);
+    clock_slots(&g->v, 6, &record);
+    took = false;
+    if (tcx_course_end(tc_viewer_custom(&g->v), &end)) {
+        tc_player *ed = (tc_player *)tc_viewer_player(&g->v);
+        tc_player_teleport(ed, end, ed->heading);
+        frames(&g->v, 2);
+        clock_slots(&g->v, 5, &stopped);
+        took = tc_viewer_take_course_record(&g->v, &taken);
+        frames(&g->v, 30);
+        clock_slots(&g->v, 5, &after);
+        took_again = tc_viewer_take_course_record(&g->v, &again);
+        took = took && !took_again;
+    }
+    snprintf(text, sizeof text, "%s: the course clock: none at the start (%d), runs after Jump (%d -> %d ms a second later, \"%s\"), the "
+             "record under it (%d), stops in the finish (%d, %d later) and hands back %u once", what, none_at_start,
+             (int)first, (int)later, shown, (int)record, (int)stopped, (int)after, (unsigned)taken);
+    check(none_at_start && first > 0 && later > first + 900 && later < first + 1100 && strlen(shown) == 8 && record == 3600000 && stopped > 0 &&
+          stopped == after && took && taken == (uint32_t)stopped, text);
+}
+
+static void course(const char *dir, const char *name, const char *what) {
+    game g;
+    if (!start(&g, dir, name)) return;
+    frames(&g.v, 30);
+    if (tc_viewer_custom(&g.v)) course_clocks(&g, what); /* built without custom gameplay (CUSTOM=0): no clock */
+    stop(&g);
+}
+
 /* The levels outside the retail game (tc_hud.left_only; the user, 2026-11-14): Ed's life, head and lives on the left,
  * the right side clean. An imported level (no cast: SSX_Trick, the skier) and the Special Edition's sud0, when converted.
  * An SSX course (2026-11-16, .ttai AUTO 2): the skier waits behind the custom layer's start text, the game's "Press
@@ -403,12 +483,12 @@ static void extension(const char *dir, const char *name, const char *what) {
     if (!start(&g, dir, name)) return;
     for (i = 0; i < 90; i++) {
         frames(&g.v, 1);
-        shown += tcx_hud_slot(tc_viewer_custom(&g.v), &slot);
+        shown += start_text_slot(&g.v, &slot);
     }
     if (shown) {
         tc_vec3 at = tc_viewer_player(&g.v)->position;
         bool still, text_ok;
-        while (!tcx_hud_slot(tc_viewer_custom(&g.v), &slot)) frames(&g.v, 1);
+        while (!start_text_slot(&g.v, &slot)) frames(&g.v, 1);
         text_ok = tc_hud_slot_text(&g.v.game->hud, &slot, 0, 0, text, sizeof text) && strcmp(text, "Press 'Jump' to start") == 0;
         picture(&g.v, "ssx_start_4x3", 640, 480);
         frames(&g.v, 30);
@@ -419,7 +499,7 @@ static void extension(const char *dir, const char *name, const char *what) {
         shown = 0;
         for (i = 0; i < 120; i++) {
             frames(&g.v, 1);
-            shown += tcx_hud_slot(tc_viewer_custom(&g.v), &slot);
+            shown += start_text_slot(&g.v, &slot);
         }
         snprintf(text, sizeof text, "%s: the skier waits behind the start text (\"Press 'Jump' to start\"); Jump takes it "
                  "away and sets him off (%.1f away 2 s later)", what, (double)tc_v3_distance(at, tc_viewer_player(&g.v)->position));
@@ -452,6 +532,7 @@ int main(int argc, char **argv) {
         char se[1024];
         snprintf(se, sizeof se, "%s/../se/ttlv", dir);
         extension(dir, "SSX_Trick", "an imported level (SSX_Trick)");
+        course(dir, "SSX_Trick", "an SSX course (SSX_Trick)");
         extension(se, "sud0", "the Special Edition's sud0");
     }
     free(hud_bytes);

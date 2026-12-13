@@ -106,8 +106,7 @@ tie, floating hands and feet).
   only the outro's and the items, the rest looping props).
 - **Loading screens:** the disc's are named cock, ski, sud...; the converter copies them under the level names. The
   disc has none for outro (the exe picks them by level name, not the scripts), so retail's Outro.png stands in.
-- **Not there:** level changes (no portals), SE sounds and music of its own (the retail audio folder is used, by
-  level name), lightmaps, the SE intro/credits.
+- **Not there:** lightmaps, the SE intro/credits. (Its own music since 2026-12-12: "Music"; its sounds: "Sounds".)
 
 ## Checks (headless, 2026-11-04, on the real files/out after tools/convert_files.sh)
 
@@ -487,7 +486,7 @@ in the core's cast: the first SE level whose own persos run (`cast.SE_CAST_LEVEL
 
 **The port:**
 - Exporter: `cast.select` runs the SE outro's persos (22: the 20 characters, the two directors, World; the camera is a
-  ghost). SE animations go into the cast families (`level.state_anim`, `anim_ref_frames`); SE sounds are not read; no
+  ghost). SE animations go into the cast families (`level.state_anim`, `anim_ref_frames`); SE sounds are read since 2026-12-11 ("Sounds"); no
   SE perso may force or write the retail Ed (their behaviour references are SE Ed's); the SE .gpt's engine lists are
   not read (another layout). Entries carry flag `TC_CAST_SCENE`: their removals take wherever Ed is (no removal guard).
 - **Cast entries now carry their strings and constant vectors** (`TC_CAST_TABLES`; .ttai STRS and VECS bodies). The
@@ -507,7 +506,7 @@ in the core's cast: the first SE level whose own persos run (`cast.SE_CAST_LEVEL
   (the follow camera and your field of view come back; the level stays explorable). The status line shows "scripted
   camera" while the shot is on.
 - Not ported: the `StartCredits` menu (the SE's scrolling credits, by the look of TEXTS/CDTSTD.TXT and CDTNME.TXT: its
-  layout is in the exe's menu code), `Proc_SetDisplayFixFlag`, SE sounds and music.
+  layout is in the exe's menu code), `Proc_SetDisplayFixFlag`, SE music (its sounds are: "Sounds").
 
 **Checked headless** (a scratch probe through the viewer, 200 s; castcheck): the pictures come in the scripts' order
 (Credit06, 04, 03, 02, 05, 5 s each), then CoCo's turn, then the whole relay to Waterloo at 176-182 s, each turn
@@ -565,7 +564,7 @@ fires (sud0: dsg1 = 10, dsg4 = 1, Ed 4 -> 5 / 5), save points set the checkpoint
   ARG_LifeAG1 starts hidden (R3) until something spawns it.
 castcheck passes on all 11 SE levels; retail checks unchanged (castcheck on fresh sud0 / north / Land / cavedoc exports:
 only PROC 72 no longer listed as skipped). Not ported: the inventory itself (`Proc_AddObjectInInventory`: the item
-just leaves), the SE's sounds, `Proc_DisplayChrono` (SE Totalski's World, every frame: a race timer?). **Not seen in
+just leaves), `Proc_DisplayChrono` (SE Totalski's World, every frame: a race timer?). **Not seen in
 the app.**
 
 ## Cut-outs and added textures (read 2026-12-11)
@@ -603,6 +602,78 @@ Seen in the app on all 11 levels (contact sheets of every drawn model, not every
 **Checks (headless):** forcecheck on 11 levels: 141 persos speak to Ed, 43 take him from in front and all 43 let him go.
 castcheck: popcorn machines, buttons and pits work. **Not seen in the app yet.** Open items: docs/BUGS.md "Special Edition
 scripts, open".
+
+### The second day's work (2026-12-11, later; headless)
+
+- **The cameras the scripts drive** work: docs/CAMERA.md "Cameras the scripts drive".
+- **Guards fight.** They notice Ed, chase, shoot, dive, taunt (a guard whose dsg4 is 1 has no ranged weapon) and hurt him.
+  What was missing in the core, all read in the exe: what `Proc9` sets is kept in a meta-action's slot and restored on each
+  resume (`AI_00491680`, `AI_004918b0`); a direction given once lasts on card type 8 while mode 12 is asked for; COND 30
+  (`COND_PathBlocked_004982e0`) sweeps a ZDM zone along an offset (without it "nothing under me for 2 s" killed them).
+- **Ed hurts them.** `PROC 86` (who of type B meets any of my zones of type A) is how they notice a blow. Three with the
+  stick, one bee. The armoured kind (dsg50 = 6) only loses life struck from behind: the script's design.
+- **PROC 80** (who is in my ZDD zone), **82**, and **META 31** (the camera to a waypoint: pyramide's switches) too.
+- **sud0's barge Doc** holds Ed, shows the pair camera and lets him go (SE Ed's B71 / R28 are retail's B15 / R4).
+- Left out, each with few uses: PROC 100 (the barge Doc's object swapped, 6), 126-128 (persos' lights), 37 (four icicles of
+  the ski run), META 38 (one camera shake in cavedoc), speech, fonts.
+
+### Sounds (2026-12-11, `tools/ttre/se_sound.py`)
+
+- **The banks** are in retail's format (`SOUND/BNK_<n>.BNM`); an event's id is bank << 16 | index. The volume is the low byte
+  of its word (some banks have tool text above it).
+- **The level's references are addresses** inside the banks as the exe loaded them. `LEVEL.SND` (plain `{id, address}` pairs)
+  resolves them, but cavedoc, Land and sud0 have none and Outro's is empty. There the banks' places are found by fitting
+  the level's references into the two heaps without gaps. Tried on the 8 levels that have a table, hidden from it: 1,941
+  references right, 0 wrong. Cavedoc 110 / 110, Land 478 / 478, sud0 246 / 246, Outro 1 / 1 resolved.
+- **Animation events** are at retail's place but 16 bytes each (retail: 20); a launch's channel id is the record's byte +5.
+- **In the port** the events are numbered from 24576 (`SE_SOUND`) and their rows stand at the end of retail's `events.tsv`,
+  with files `se<bank>_*.wav` (386 events, 302 sounds). 54 events of other kinds (music, switches) stay silent.
+- The SE's music: "Music" below (2026-12-12; the .MPX is Ubisoft's MPEG, not plain Layer II).
+
+## Texts and fonts (2026-12-11)
+
+**Read:** the SE's texts are plain files, GAME.DSC's `{Texts:` block in order: TEXTS/ENGLISH/MENUS.TXT (92 strings),
+TEXTS/GAME.TXT (13), CDTSTD.TXT (41), CDTNME.TXT (202), SAVENAME.TXT (1). A script's text node (type 30) is a number in
+that order: 95 / 96 are IA_CHRONOVALUE / 2, retail's 5 / 6. Its font node (type 31) points at a record of the SE fix's
+list, laid out as retail's (+0 next, +4 previous, +0xC the name) with its own copy of the name at +0x24 (retail +0x2C):
+ExtraFont, FontEd, TitleEd, FixHitPoints, FixFont, FontFix3D, all six retail's too.
+**Export** (`ai.se_text_index`, `hud.retail_font_rank`): both become retail's by name, which the core's HUD draws with
+(hud.tthd). 115 of the 349 SE strings have a retail namesake; the others (the SE's own words) stay as their numbers and
+still draw the wrong text: the SE's strings are not exported yet. Checked headless (2026-12-11, after re-exporting the SE levels): SE Totalski's
+clock slots now hold texts 5 / 6 and font 1, FontEd (the SE script's choice; retail's World uses FixHitPoints). Before this, SE Totalski's run clock (Proc_DisplayChrono,
+SE PROC 118 = retail 152, already running) drew retail's strings 95 / 96 in the text's own font.
+
+## Music (2026-12-12)
+
+**Read** (the banks, the sound designers' .CSB text, MAID3DVR.EXE, which keeps its function names):
+- **Themes.** A bank resource of type 7 is a theme (.CSB `TYPE_THEME`): a looping list of parts, each a streamed sample
+  that is a byte range of the theme's .MPX. The record: +0 its .CSB id, +0x0C the parts' entries' size (12 bytes each,
+  u32 bank << 16 | resource index), +0x10 their offset after the resource records, +0x18 the part it loops back to,
+  +0x1C the part count (the .CSB's `SetParameters(9, 1)`: nine parts, back to part 1). The .MPX is Ubisoft's MPEG
+  (8-byte header "2RUS", then not plain MPEG frames: ffmpeg decodes noise); vgmstream decodes the parts from the bank.
+- **Events.** A play event (kind 1) on a theme starts music; a volume event (kind 7, `EVT_SON_VOLUME`, named
+  Play_CanAmb1 ...) on one starts an ambience; stop events (kind 2) stop the event they name.
+- **What sends them: the sectors.** An SE sector's +0x80 holds a list of {sector, sound event, next, prev, list}
+  (retail has none). `SCT_fn_vTestChangeSectorWithHistory` records the sectors the main actor's move crossed;
+  0x426ff0 hands each pair (left, entered) to 0x427050, which walks the entered sector's list and sends the events of
+  the entries for the sector left or for none (`SND_fn_lSendRequestSound` on one global object). Example, carota:
+  sctrepair03 -> sctrepair04 starts repaith8, sctrepair04 -> sctrepair03 repaith3. No script sends a theme (none
+  in 40 s of any SE level, checked headless).
+**Port:** `se_sound.themes` / `theme_track` render each theme the levels use into audio/music: se_<name>.wav (the parts
+from the loop-back one on, looped) and se_<name>.intro.wav (the parts before it, once): 44 tracks, about 1 GB of WAV
+(the macOS install encodes them to AAC). Their events are events.tsv rows 'music' / 'ambience'. The .ttlv SSEV chunk
+carries the sectors' lists; the core (`tc_game_sector_sounds`) sends the events when the main character's sector
+changes, flat. Both frontends play the music in place of the level's track and an ambience beside it (Swift `Music`,
+SDL music.c's two channels); a stop row stops them. **Port choices:** one crossing a frame (the exe walks every sector
+a move crossed); a teleport counts as a crossing; until the first crossing the level's retail track (music.tsv) plays
+where the exe would be silent; the volume event's own level is not read (the theme's resource volume is used).
+**Checked** headless: the tracks decode (levels like real music, not noise), the events fire on crossings (castcheck).
+**Not heard in the app.**
+
+## The inventory (2026-12-11)
+
+The SE's is a 3D cabinet and globe (GAMEDATA/INVENTOR; docs/ENGINE.md "The inventory"). Port: two 2D pages from its
+texts (TEXT.INV) and background (Vignette.cnt Inventor/inventaire_fond), on F1 as retail's. Not seen in the app.
 
 ## Crazy Town (2026-11-15): the cut level, rebuilt
 **What survives (read).** No level: neither disc has a Crazy Town snapshot, geometry, collision, scripts or loading
@@ -710,6 +781,26 @@ each reached by a cut through the rock with a neon sign over it.
 - **Checked headless:** a drop at every 4 m of the districts (1,748) lands on the floor each declares; walks from the
   town through each cut; the stairs, ramp and climbs (probe steered by the camera: the stick is camera-relative).
   **Not seen:** looks, lighting, scale, the camera on the spiral stairs, frame rate on the Celeron.
+
+### Refinements (2026-12-12, the user's playtest)
+
+- **Fireworks:** the retail pictures are bursts on solid black (the game adds them to the sky); drawn as cut-outs the
+  black squares showed, three crossed. Now see-through copies (alpha = brightness, `retail_glow`), one square each,
+  turned to the promenade.
+- **The CD, done properly** (the user wants it, just not janky): the Special Edition's picture is 64 x 64 and was keyed
+  on black, so it came out blurred, with a ragged edge and holes through its dark parts, on one flat polygon. Now a 512
+  picture painted here (`crazypaint.cd`: silver, a rainbow sheen, grooves, a clear hub) on a round mesh with its real
+  hole and a thin silver edge (`crazytown.cd_mesh`): the town square's (leaning in its stone block) and the disco's
+  (on a steel post). The small ones in the Junkyard's piles are as they were.
+- **Lighting:** brighter and less moody: more sky light, a warmer, higher sun, the haze lighter and further out, the
+  sky dome and the mountains lifted to match (crazytown.py, old values in the comment).
+- **The plateau is solid everywhere:** it was solid only within 105 of the middle or 14 of a district, so Ed fell
+  through the hills between the neighbourhoods (checked: dropped at (150, 120) on the old level he was put back at the
+  start; now he stands there). A ridge rises along the world's edge. Collision 1.2 -> 1.9 MB.
+- **The village** ("Little Crazy", north-west): seven cottages round a fenced green with a well, a windmill, trees,
+  lanterns, its name over the way in. The plateau is flattened round it and along a path from the Heights' overlook
+  (T3's open west end), level with it.
+- **Not seen:** all of it in the app; frame rate on the Celeron with the larger collision.
 
 ## Ultimate Goal
 

@@ -94,6 +94,7 @@ tc_game *tc_game_create(const tc_game_desc *desc) {
 
     g->rng = desc->seed ? desc->seed : 0x7417u;
     g->sound_rng = g->rng ^ 0x50D5u;
+    g->sound_sector = TC_SECTOR_NONE;
     g->scene_exit = -1;
     tc_speech_init(&g->speech, &l->speech);
     tc_hud_init(&g->hud);
@@ -153,6 +154,25 @@ void tc_game_pick_sounds(tc_game *g) {
     g->sound_count = n;
 }
 
+/* The Special Edition's (read 2026-12-12, MAID3DVR.EXE): SCT_fn_vTestChangeSectorWithHistory records the sectors the
+ * main actor's move crossed; for each pair (left, entered) 0x427050 walks the entered sector's sound event list and sends
+ * the events of the entries for the sector left or for none. Port: one pair a frame (the sector before and after), so a
+ * frame that crosses two sectors at once sends only the last crossing's; a teleport counts as a crossing. The first
+ * sector known (the level's start) sends nothing, as the exe sends only on crossings. */
+void tc_game_sector_sounds(tc_game *g) {
+    uint16_t now = tc_game_main(g).sector, left = g->sound_sector;
+    const tc_sector *sec;
+    uint32_t k;
+    if (now == left || now == TC_SECTOR_NONE) return;
+    g->sound_sector = now;
+    if (left == TC_SECTOR_NONE || now >= g->level->sectors.count) return;
+    sec = &g->level->sectors.sectors[now];
+    for (k = 0; k < sec->sound_event_count; k++) {
+        uint16_t from = sec->sound_events[2 * k];
+        if (from == left || from == TC_SECTOR_NONE) tc_game_push_sound(g, sec->sound_events[2 * k + 1], NULL);
+    }
+}
+
 void tc_game_begin_frame(tc_game *g, bool action_fresh) {
     g->sound_count = 0;
     if (action_fresh) g->talk_press = true;
@@ -186,6 +206,7 @@ int tc_game_custom_frame(tc_game *g, const tc_game_input *gi, float dt) {
     h.may_start = !gi->first_person;
     h.at_start = false;
     h.covered = false;
+    h.record_ms = g->course_record;
     if (g->main.has_driver) {
         const tc_ed_ai *e = &g->main.driver;
         /* waiting behind the start text the custom layer shows (.ttai AUTO 2; tc_main sets wait_start) */
@@ -195,6 +216,10 @@ int tc_game_custom_frame(tc_game *g, const tc_game_input *gi, float dt) {
     }
     /* the cars; Ed getting into one hands it the main character's slot (tc_main.h) */
     if (tcx_update(g->custom, &h, dt, &out)) tc_main_take(&g->main, tcx_character(), g->custom);
+    if (out.record_ms) { /* a course's new best time: the app takes it to keep (tc_viewer_take_course_record) */
+        g->course_record = out.record_ms;
+        g->course_record_new = true;
+    }
     if (g->main.has_driver && out.cover) { /* a course's finish: its way back, as a portal's (tc_game_update_portals) */
         g->main.driver.events.cover = true;
         g->main.driver.screen_covered = false;

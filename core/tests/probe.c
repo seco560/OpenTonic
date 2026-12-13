@@ -257,10 +257,16 @@ static void describe(int32_t w, char *state, size_t n, char *where, size_t m) {
         return;
     }
     if (w == GAME) {
-        snprintf(state, n, "speech %u cam_target %d main %d phase %s%s%s%s powers %#x value0 %d", c ? c->globals.speech : 0,
+        const tc_cine *cine = c ? &c->globals.cine : NULL;
+        char camera[96] = "";
+        if (cine && (cine->owner || cine->main_camera.serial > 1)) /* the cameras the scripts drive (tc_cine.h) */
+            snprintf(camera, sizeof camera, " camera %s mode %d%s%s", cine->owner ? instance_of(cine->owner) : "main",
+                     tc_cast_shown_camera(c) ? tc_cast_shown_camera(c)->mode : cine->main_camera.mode,
+                     S.v.shot.cine.on ? S.v.shot.cine.pair ? " pair" : " place" : "", S.v.shot.pair_blocked > 0 ? " blocked" : "");
+        snprintf(state, n, "speech %u cam_target %d main %d phase %s%s%s%s%s powers %#x value0 %d", c ? c->globals.speech : 0,
                  c ? c->globals.cam_target : 0, c ? c->globals.main_character : 0, phase_name((int)S.v.game->phase),
                  tc_viewer_directed(&S.v) ? " directed" : "", tc_viewer_fixed_shot(&S.v) ? " fixed-shot" : "",
-                 tc_viewer_talk_prompt(&S.v) ? " talk-prompt" : "", c ? (unsigned)c->globals.powers : 0u, c ? c->globals.values[0] : 0);
+                 tc_viewer_talk_prompt(&S.v) ? " talk-prompt" : "", camera, c ? (unsigned)c->globals.powers : 0u, c ? c->globals.values[0] : 0);
     } else if (w == ED) {
         const tc_ai_perso *e = ed_ai();
         if (!e) { snprintf(state, n, "(no AI)"); }
@@ -584,7 +590,7 @@ static int command(const char *cmd) {
         {"hold", 1}, {"release", 1}, {"tap", 1}, {"pulse", 2}, {"stick", 2}, {"free", 0}, {"watch", 1}, {"unwatch", 1},
         {"every", 1}, {"show", 1}, {"info", 1}, {"list", 0}, {"skipped", 0}, {"power", 1}, {"value", 2}, {"hp", 2},
         {"dsg", 2}, {"setdsg", 3}, {"force", 2}, {"portals", 0}, {"portal", 1}, {"cars", 0}, {"car", 1},
-        {"firstperson", 0}, {"sight", 4}, {"expect", 5}};
+        {"firstperson", 0}, {"sight", 4}, {"expect", 5}, {"skiaim", 4}};
     uint32_t i;
     int32_t id;
     tc_player *p = player();
@@ -620,6 +626,17 @@ static int command(const char *cmd) {
         return 1;
     }
     if (!strcmp(cmd, "heading")) { float h = num(); if (p) p->heading = h; return 1; }
+    if (!strcmp(cmd, "skiaim")) { /* skiaim X Y Z RISE: Ed's next ski take-off lands there (as a spring star's aim op) */
+        tc_ed_ai *e = (tc_ed_ai *)tc_viewer_driver(&S.v);
+        tc_vec3 at;
+        float rise;
+        at.x = num(); at.y = num(); at.z = num(); rise = num();
+        if (!e) return fail("no driver on", S.level_name);
+        e->dyn.aim = at;
+        e->dyn.aim_rise = rise;
+        e->dyn.aim_time = 2;
+        return 1;
+    }
     if (!strcmp(cmd, "near") || !strcmp(cmd, "at") || !strcmp(cmd, "face") || !strcmp(cmd, "aim")) {
         const tc_cast_actor *a;
         if (!strcmp(cmd, "aim") && !strcmp(words[at_word], "off")) { at_word++; S.aim = 0; return 1; }

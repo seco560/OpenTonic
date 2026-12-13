@@ -184,10 +184,14 @@ static void kinematic(const tc_mec_perso *x, const tc_ai_sphere_set *body, float
     tc_player *p = x->body;
     tc_ai_perso *a = x->ai;
     const tc_ai_motion *m = &a->motion;
+    /* the direction as the proposal keeps it, set this frame or earlier (as the walkers', tc_cast_mec.c ground_wanted):
+     * the Special Edition's guards dive at Ed by one SetMoveDirection and a SetMechMode12 every frame. Port: not the main
+     * actor's, whose proposal the root motion does not go through (tc_cast.c root_to_proposal) */
+    bool along = m->direction_set || (a->main_actor != 0 && tc_ai_mode_requested(m, 12));
     tc_vec3 v;
     if (m->turning) p->heading += m->turn_speed * dt;
     if (m->stop) v = tc_v3(0, 0, 0);
-    else if (m->direction_set && m->mech_mode == 12)
+    else if (along && m->mech_mode == 12)
         v = tc_v3_scale(local_to_global(p->heading, tc_v3(m->proposal[7], m->proposal[8], m->proposal[9])), m->proposal[10]);
     else if (m->speed_set && m->mech_mode == 13)
         v = tc_v3(m->proposal[1], m->proposal[2], m->proposal[3]);
@@ -426,27 +430,29 @@ void tc_mec_perso_step(const tc_mec_perso *x, float dt) {
         }
         c.jumped = false;
         c.ground_factor = 1; /* floor mat[0]: 1 on the ski slopes (not exported yet) */
-        /* A speed vector written this frame (ProposalVecA / B: the jump button's (0, -70000, 10000), a spring star's
-         * launch) has the mode 10 layout ([2] along the board, [3] up) and is taken once, as one exe frame of a mode 10
-         * request, before the queued ones (whose steering it would otherwise replace). The scripts then hold it for
-         * the jump (ChangeStateAndWait / Wait), so it is read on that frame only. How the exe routes it: not decoded. */
-        if (m->speed_set && (m->proposal[1] != 0 || m->proposal[2] != 0 || m->proposal[3] != 0) &&
-            !memchr(m->modes, 10, m->mode_count)) {
-            const float *q = m->proposal;
-            tc_vec3 f = tc_v3_add(tc_v3_scale(d->ski.y, q[2]), tc_v3_scale(tc_v3(q[7], q[8], q[9]), q[1]));
-            if (q[3] != 0) {
-                c.ground = c.wall = false;
-                c.jumped = true;
-                f = tc_v3_add(f, tc_v3_scale(d->ski.z, q[3]));
-            }
-            d->ski.force = tc_v3_add(d->ski.force, tc_v3_scale(f, dt > 0 ? TC_MEC_FRAME / dt : 1));
-        }
+        /* A launch (a spring star's, the jump button's) is the take-off animation's own mode 10 request (event type 1,
+         * GAM_00436910 case 1: state 217 at frame 0, state 125 at frame 12), read 2026-12-12; the vector the scripts
+         * wrote (ProposalVecA) waits in the proposal until then. Until that day the port also took a freshly written
+         * vector at once as one frame of mode 10: with the event, a star launched twice (the user: "very wonky"). */
         if (m->mode_count == 0) tc_mec_ski_request(&d->ski, card, 0, m->proposal, &c, v);
         for (k = 0; k < m->mode_count; k++) tc_mec_ski_request(&d->ski, card, m->modes[k], m->proposal, &c, v);
         /* FUN_004b00bf's jump clears dynamics +0xC4 and +0xC0: the forces see no contact, and the integrator's re-snap
          * (last frame's report & 1) cannot pull the take-off back onto the snow */
         if (c.jumped) d->walk.report = d->walk.report_prev = 0;
         v = tc_mec_ski_velocity(&d->ski, card, d->env, &c, p->world, p->position, v, dt);
+        if (d->aim_time > 0) {
+            /* Port: a spring star's take-off flies to its landing spot (tc_mec_ski_aim; the stars' own vectors are kept
+             * in the scripts but no longer decide the flight). The air's gravity is the airborne one of
+             * tc_mec_ski_velocity: env g x card +0x34 x +0x40. */
+            if (c.jumped) {
+                float g = d->env.gravity * tc_ai_card_f32(card, 0x34) * tc_ai_card_f32(card, 0x40);
+                v = tc_mec_ski_aim(p->position, d->aim, g, tc_ai_card_f32(card, 0x14), d->aim_rise, dt);
+                if (v.x * v.x + v.y * v.y > 1e-4f) tc_mec_ski_enter(&d->ski, atan2f(v.x, -v.y));
+                d->aim_time = 0;
+            } else {
+                d->aim_time = fmaxf(0, d->aim_time - dt);
+            }
+        }
         if (body) ski_move(x, body, v, dt);
         else ski_move_capsule(x, v, dt);
         p->heading = tc_mec_ski_heading(&d->ski);

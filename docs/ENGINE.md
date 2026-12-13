@@ -419,7 +419,7 @@ ProposalVecA := V (`AI_00488070`). Ed's projectile is `LOL_Actor1` (gen_abeille,
   its scripts end it at its probed wall.
 - ZDE tests (**port**: the exe's `FUN_004631c0` is not read): spheres exact, sphere / box by the nearest point of the box
   in its axes, box / box by their bounds in each other's axes; zones on animated channels ("modules", COND 19-21 / 23 /
-  29, PROC 85) are taken as the perso's own; PROC 86 not ported. A list dsgvar keeps up to 8 persos (tc_ai_list).
+  29, PROC 85) are taken as the perso's own; PROC 86: "Lists of persos by zone". A list dsgvar keeps up to 8 persos (tc_ai_list).
 - **The inventory is a stub** (the user's choice): Ed always has one of everything (FUNC 95 1, FUNC 96 / 97 give it
   without taking it), so he shoots as often as his scripts let him; others hold nothing, as before. The exe's inventory is
   the save values by the object model's slot (perso +0x34 -> u16 +2: the bee's is slot 0; FRB_MoreBees refills it).
@@ -656,6 +656,13 @@ are mode 5 to a point in a perso's axes / to a perso; FUNC 1 the signed degrees 
 **Bugs on the way:** `heading_set` was never applied on any card with mechanics (a walker told to face something did
 not), and `perso_frame` knows only portals, so META 19 and PROC 247 did nothing against a cast perso (`perso_point`:
 portals first, as a ghost's heading says nothing, then the live perso).
+
+**Lists of persos by zone** (PROC 80-86, `PROC_CollectInZone80Etc_00489a70`; 2026-12-11): 80 (list, k) the persos whose origin
+is in my ZDD zone k; 82 (list, k) whose ZDE meets my zone k; 84 (list, k, type) the same, of that type; **86 (list, type A,
+type B)** whose zones of type B meet any of my active zones of type A (`0041fff0` over `GAM_ZdxStuff_00420170`). Retail's cast
+uses only 84; retail Ed uses 86 for his impact stars. `PROC 94` then keeps one family of the list, and that is how the
+scripts tell a bee (family 0) from Ed (family 1). **Port bug until 2026-12-11:** Ed's number was left 0, so his stick counted
+as a bee: it felled a retail guard in one blow and worked buttons and targets made for bees.
 
 **Also:** COND 15 (`GAM_AnyZoneHolds_004202c0`: any ZDD zone of a holds b's origin; the most-skipped primitive, 43,000
 in 5 s across the levels; **port**: all exported zones count, active or not, and zones on channel objects are not exported),
@@ -1290,8 +1297,12 @@ glance, what they affect, being able to trigger them on/off"). The game holds wh
 - **Checked** by `make debugcheck` (in the gate): the moves, power 7 off, the reload with the river wall standing, a recorded
   session replayed exact. **Not seen in the app.** The SDL build's part type-checks against SDL3 here, no more (its shaders
   do not compile on this machine).
-- **Not done:** what 7, 8, 0x70, 0x100, 0x200 are (the menu says "not read"); the lives; the camera-key settings and the
-  close-up key's remap (the user's step 2); labels for save values 7-30.
+- **2026-12-11:** every save value named (`tc_debug_value_name`: the bees, Doc's six things, each level's tings and
+  spades by the World slots in "The inventory"); two actions on the values' page: Doc's six things all complete (6
+  each) and every inventory level's tings and spades full (20 / 10), to check the inventory and what tests them. The
+  actions are one table (`action_of`) instead of number remaps.
+- **Not done:** what 7, 0x70, 0x100, 0x200 are (8 is likely the blowpipe: Ed's B86 / B87 test it before Action takes it
+  out); the lives; the camera-key settings and the close-up key's remap (the user's step 2).
 
 ## The HUD (2026-11-12; **read** unless marked)
 Everything the exe shows over the picture is a "text": a string of game.dsb in one of the fonts of fix.sna, drawn by
@@ -1431,6 +1442,54 @@ menucheck`): the core keeps the screens and lays them out; the frontends draw tw
   D-pad right (the HUD); L (lighting), H (the HUD's auto-hide) and P (photo mode) stay as well, kept in the options
   (the user, the same day). Esc no longer just frees the mouse (the game menu does). docs/controls.png re-rendered
   (tools/render_controls.sh).
+
+## The inventory (2026-12-11; **read** where marked, the rest **port**)
+**Read** (the retail exe and fix.sna; scratch Ghidra decompiles of the callbacks): `GAM_00410e40` opens the menu
+"Inventor" and selects the level's own of Doc's things (carota +0x38, north +0x40, LeCanyon +0x48, cock01 +0x50,
+pyramide +0x58, marmite +0x60), `DAT_004ec670` = 1. The same action again (`GAM_00412e60`) turns the page: Inventor ->
+Inventor2 -> Inventor, then in sud0 alone Inventor_MapSud0. The callbacks are bound by name (`GAM_004334d0`):
+- `InitTingsAndSpades` (0x432d80, its argument the slot as a string): slot <= 6 "%d /6" (negative: 0); slot 25 (Land) tings
+  "-"; else tings "%d/20" from the slot and spades "%d /10" from the next. `InitTotal` (0x432e70): slots 7 - 25 step 2,
+  tings "%d/180" and spades "%d".
+- `InitPosEdOnSud0Map` (0x432f00): Ed's sector's name as "-%s-" looked for (strstr) in 22 groups of sud0's sectors, each
+  with a place x, y in the HUD's units written into the item; none: (-4, 3). sctsolmush's place is off the picture.
+- The pages (fix.sna; tools/ttre/menu.py `_inventory`): **Inventor**: MENU\INVENTORY.TGA (moving, flag 1) and
+  MENU\GREENCIRCLE.TGA, six 0x402 items (a turning 3D perso, Doc's thing) each with a 0x201 text record (MNU_INV_SPRINGVALUE
+  ... PIGVALUE, FontLips); **Inventor2**: INVENTORY.TGA, the ting and spade icons (FontFix3D 'S', 'C' at depth 5 and 6),
+  the ten levels' names (MNU_INV_SKINAME ... LANDNAME, x -3, y 2 to -2.5), their records (VALUE1 / VALUE2) at x 2.5 and the
+  total's at y -3; **Inventor_MapSud0**: the vignette Sud0Inv (a kind 1 background: +4 points at its file name) and Ed's
+  head (MNU_INV_EDONSUD0MAP, FontEd's '§'). game.dsb also has MNU_INV_<thing>ICON texts: the HUD's letters (domino I,
+  helicon K, stone G, pig H, feather N, spring O), the bee FIX_BEE 'E'.
+- **Keys** (the input table in bar's level sna): F1's entry sits where TestInventoryMode comes in the order, so F1 is
+  the inventory's key (**inferred**, not traced); InventorySelect is Enter (Left Alt released) or a pad button, Exit Esc.
+  The Special Edition's (OPTIONS/INVENTOR.IPT, plain text, **read**): Tab (Left Alt released), Enter / PadButton0, Esc /
+  PadButton1, the arrows.
+- The slots (the exports' World persos and Doc's things, **read**): each level's World slot k holds its tings, k + 1 its
+  spades: Totalski 7, sud0 9, cavedoc 11, carota 13, north 15, LeCanyon 17, cock01 19, pyramide 21, marmite 23, Land 25
+  (skymap 27, BigBoss 29). Doc's things: carota's spring 6, north's helicon 2, LeCanyon's stone 3, cock01's feather 5,
+  pyramide's domino 1, marmite's pig 4.
+- **The Special Edition's** is its own 3D system (the INV_ module, GAMEDATA/INVENTOR: a cabinet of 24 items with
+  descriptions and a globe of 11 worlds, scene graphs and ASCII geometry, TEXT.INV's strings). **Not ported.**
+**Port** (menu.ttmn INVP / INVS; core `tc_menu` TC_MS_INVENTORY, `tc_viewer_inventory`; both frontends; `make menucheck`):
+- F1 in a level, in both editions (the SE's Tab stays the port's free-fly), or the pad's Select: the inventory over the
+  held game (as the game menu: `tc_viewer_set_game_menu`). F1 again, Left / Right or Select turn the page, Esc (Circle,
+  Enter) goes back. The controls moved to F12 (Cmd-/ as before).
+- **Retail:** the exe's three pages as laid out in fix.sna, one after the other (the exe's Inventor, Inventor2, Inventor,
+  map in sud0 is simplified), the map on every level, Ed's head on it in sud0 only, placed by the exe's table. Doc's things
+  are their FontFix3D icons (the exe turns 3D persos) where the persos' middles fall (x, y at 5 / (5 + z)); the level's
+  own one turns, ones not found are dimmed. The tally's two numbers stand in columns under the icons (the exe's depths
+  put the icons off this camera), the level being played brighter. Text items are placed at their x, y as they are (their
+  depth ignored: the map's sector places only fit the picture that way).
+- **The Special Edition** (port, from its texts; INVS carries TEXT.INV and Inventor/inventaire_fond): its items as a list
+  with the selected one's description and turning icon, then its 11 worlds with Ed's head at his, the selected world's
+  spades (TEXT.INV 52 / 53, 10 of 10 as retail's) and tings (54). Items shown: the stick for power 7, the blowpipe for 8
+  (**guesses**: what 7 is has not been read; 8 is Ed's blowpipe test), the glider for 0x80 (**read**), the bees (save
+  value 0, with power 8) and Doc's things by their slots; the others' powers are open, so they are left out. The worlds'
+  levels are inferred from the globe's objects (Moats taken as sud0, Crazy Town as the port's CrazyTown).
+- Layers can lie over the middle 4:3 of the screen (`tc_menu_layer.rect`): the circle and the map don't stretch.
+- **Checked:** menucheck (the pages' data, the keys, the head in sud0 alone, the SE pages); the pages drawn headless from
+  the core's quads (a scratch rasterizer). **Not seen in the app.** The SDL build type-checks only (its shaders don't
+  compile here).
 
 ## Saved games (2026-11-15; **port**, its triggers **read**)
 **Read:** the original saves per game in GameData/SaveGame/<game>/ (encrypted): General.sav (the list), General%03d.sav,
@@ -1627,9 +1686,17 @@ unlicensed: read, not copied); the details are in the module's docstrings.
   the path (>= ~5 deg). The .ttai carries AUTO (tc_ai.h `auto_start`): the driver presses Jump until the skier leaves
   his starting behaviour B2, so he sets off by himself (Totalski / skymap had that by level name already). Since
   2026-11-16 (user: "this would also enable Press Jump to Start ... to appear") AUTO 2: by himself only without the
-  HUD (headless checks); with it he waits behind the start text, which custom gameplay shows (tcx_hud_slot: the
+  HUD (headless checks); with it he waits behind the start text, which custom gameplay shows (tcx_hud_slots: the
   courses have no cast for the game's scripts to show it): game.dsb's 0x250 "Press 'Jump' to start" in FontLips, in
   the text window, at y -2.4, blinking 0.3 s on / 0.3 s off, as Totalski's scripts show it; gone on Jump. hudcheck.
+- **Clock (2026-12-12, the user: a timer, the previous record shown from the second run on):** custom gameplay's
+  course clock runs from the Jump at the start (the start's wait goes on a moment after it) until Ed first reaches the
+  finish field; held back or paused it stops. Shown as the game shows the wild canyon's (skymap's WSki,
+  Proc_DisplayChrono slots 0 and 1): two HUD clocks "mm:ss:hh", this run's at y -2.8 (text 5, IA_CHRONOVALUE) and the
+  record under it at y -3.2 (text 6, IA_CHRONOVALUE2), no label, as there. The record is the app's to keep
+  (tc_viewer_set_course_record after tc_viewer_init; tc_viewer_take_course_record when a run beats it or is the first):
+  the Swift app in UserDefaults "courseRecord.<level>", the SDL app in records.txt ("LEVEL MS" lines) in its
+  preferences folder. Only shown: recordings don't carry it. hudcheck (SSX_Trick).
 - **Text (2026-11-16):** the .ttlv carries an SPCH chunk with the game's font (FontLips, typo2DCnz.tga, the
   LipSync.tga backdrop: ssx.font_chunk, the same bytes as sud0's) and no line, so the core draws its prompts on
   the courses as on the game's levels (the speech panel; a level without lines takes the window 75-95 % by 5-95 %).

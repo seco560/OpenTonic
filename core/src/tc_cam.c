@@ -132,9 +132,13 @@ static float clear_distance_r(const tc_cam_target *t, tc_vec3 pivot, tc_vec3 dir
          * once against collision nothing draws); the exe's camera (StdCamer, 74) passes through those of 75 .. 127 */
         int32_t self = world->self, ignore = world->ignore;
         uint8_t prio = world->self_priority;
-        bool meets = world->self_meets, hit_found;
+        bool meets = world->self_meets, skips_zones = world->self_skips_zones, hit_found;
         if (t->use_priority) world->self = world->ignore = -1, world->self_priority = t->priority, world->self_meets = t->meets;
+        /* a guard's own body zone at Ed's head stopped the eye on it, 7 units in at once (2026-12-11: the Special
+         * Edition's, who run all round him); the exe has no sweep from its target out to meet them with */
+        world->self_skips_zones = true;
         hit_found = tc_mec_sweep(world, &body, 0, pivot, tc_v3_add(pivot, tc_v3_scale(dir, distance)), &hit);
+        world->self_skips_zones = skips_zones;
         world->self = self, world->ignore = ignore, world->self_priority = prio, world->self_meets = meets;
         if (hit_found) d = fminf(d, fmaxf(0, hit.t * distance - 0.02f)); /* just short of touching */
     }

@@ -69,6 +69,9 @@ typedef struct tc_sector {
     uint16_t sound_muted_count;
     uint16_t *sound_muted;        /* .ttlv SND3: its sound list's (+0x70) entries of value 0: while the listener is in it,
                                      the objects in these sectors are not heard (tc_sound.h) */
+    uint16_t sound_event_count;
+    uint16_t *sound_events;       /* .ttlv SSEV (the Special Edition): pairs { sector left (TC_SECTOR_NONE: any), sound
+                                     event }, sent when the main character comes into it from there (tc_game_sector_sounds) */
 } tc_sector;
 
 typedef struct tc_sector_group {

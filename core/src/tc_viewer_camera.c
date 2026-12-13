@@ -478,9 +478,8 @@ static void look_from(tc_viewer *v, tc_vec3 eye, tc_vec3 at, bool feet, float dt
  * Function_Camera_GetTargetCamera), where a fixed shot looks: true when it is Ed (none set, the main actor or his
  * alias), *out his drawn origin + the aim height; else the perso's origin (InPersoContext(dsg5, GetPosition)). The
  * directors point it at what they show (Land's bridge, cock01's fridge, north's flying guard) and back at Ed after. */
-static bool shot_target(const tc_viewer *v, tc_vec3 *out) {
+static bool shot_target(const tc_viewer *v, int32_t id, tc_vec3 *out) {
     const tc_game *p = v->game;
-    int32_t id = p->has_cast ? p->cast.globals.cam_target : 0;
     if (id != 0 && !tc_cast_is_main_id(&p->cast, id) &&
         tc_cast_drawn_position(&p->cast, id, p->tick_time / TC_ED_AI_TICK, out) && isfinite(out->x) && isfinite(out->y) &&
         isfinite(out->z))
@@ -489,11 +488,40 @@ static bool shot_target(const tc_viewer *v, tc_vec3 *out) {
     return true;
 }
 
-/* Whether the fixed shot the scripts give (shot 6) is a reveal: it looks at a place (dsg91 0: dsg93) or at a perso
- * other than Ed. */
+/* A fixed shot as the scripts give it: the camera's shot 6 (its dsgvars) or a camera they placed themselves (the
+ * viewer's shot.cine). */
+typedef struct fixed_shot {
+    tc_vec3 place;
+    bool glide;               /* it moves there, else it is put there */
+    bool at_perso;            /* looks at `target` (0: Ed), else at `point` */
+    int32_t target;
+    tc_vec3 point;
+    float ease;               /* > 1: 1 / ease of the way to a new point per camera tick; else at once */
+} fixed_shot;
+
+static bool fixed_shot_of(const tc_viewer *v, const tc_ed_ai *e, fixed_shot *f) {
+    memset(f, 0, sizeof *f);
+    if (v->shot.cine.on) {
+        f->place = f->point = v->shot.cine.place;
+        f->glide = v->shot.cine.glides;
+        f->at_perso = true;
+        f->target = v->shot.cine.target;
+        return true;
+    }
+    if (!e || e->camera < 0 || !cam_v(e, TC_AI_CAMERA_FIXED_PLACE, &f->place)) return false;
+    f->glide = cam_f(e, TC_AI_CAMERA_FIXED_GLIDE) == 1;
+    f->at_perso = cam_f(e, TC_AI_CAMERA_FIXED_TARGET) == 1;
+    f->target = v->game->has_cast ? v->game->cast.globals.cam_target : 0;
+    f->ease = cam_f(e, TC_AI_CAMERA_FIXED_EASE) == 1 ? cam_f(e, TC_AI_CAMERA_FIXED_STEPS) : 0;
+    if (!cam_v(e, TC_AI_CAMERA_FIXED_POINT, &f->point)) f->point = f->place;
+    return true;
+}
+
+/* Whether a fixed shot is a reveal: it looks at a place or at a perso other than Ed. */
 static bool fixed_reveal(const tc_viewer *v, const tc_ed_ai *e) {
+    fixed_shot f;
     tc_vec3 at;
-    return cam_f(e, TC_AI_CAMERA_FIXED_TARGET) != 1 || !shot_target(v, &at);
+    return !fixed_shot_of(v, e, &f) || !f.at_perso || !shot_target(v, f.target, &at);
 }
 
 /* The fixed shot: the camera's shot 6 (camera reflex 2 -> B8, then B7 every tick; its dsgvars as the scripts that pick it
@@ -503,10 +531,7 @@ static bool fixed_reveal(const tc_viewer *v, const tc_ed_ai *e) {
  * to (dsg2 += (dsg93 - dsg2) / dsg94 per tick). Port: the move to the place (the camera's mechanics' speed not read) is
  * a smoothstep round the look point (its direction, height angle and distance from it eased together: a straight line
  * swung the view round Ed when it passed near him, and an exponential ease started at full speed), taking
- * TC_VIEW_GLIDE_MIN .. MAX by the length of the move. */
-#define TC_VIEW_GLIDE_MIN 0.5f
-#define TC_VIEW_GLIDE_MAX 1.6f
-#define TC_VIEW_GLIDE_SPEED 15.0f   /* units/s of the move, before the smoothstep's shape */
+ * tc_cine_glide_time for the length of the move. */
 static tc_vec3 glide_eye(const tc_viewer *v, tc_vec3 place, tc_vec3 look) {
     tc_vec3 a = tc_v3_sub(v->shot.glide_from, look), b = tc_v3_sub(place, look);
     float u = v->shot.glide_time > 0 ? fminf(1, v->shot.glide_t / v->shot.glide_time) : 1, s = u * u * (3 - 2 * u);
@@ -522,32 +547,24 @@ static tc_vec3 glide_eye(const tc_viewer *v, tc_vec3 place, tc_vec3 look) {
 }
 
 static bool update_fixed(tc_viewer *v, const tc_ed_ai *e, float dt) {
-    tc_vec3 place, point, target;
-    bool glide, at_ed, ease;
-    float steps;
-    if (!cam_v(e, TC_AI_CAMERA_FIXED_PLACE, &place)) return false;
-    glide = cam_f(e, TC_AI_CAMERA_FIXED_GLIDE) == 1;
-    at_ed = cam_f(e, TC_AI_CAMERA_FIXED_TARGET) == 1;
-    ease = cam_f(e, TC_AI_CAMERA_FIXED_EASE) == 1;
-    steps = cam_f(e, TC_AI_CAMERA_FIXED_STEPS);
-    if (!cam_v(e, TC_AI_CAMERA_FIXED_POINT, &point)) point = place;
-    v->shot.look_perso = at_ed && !shot_target(v, &target) ? v->game->cast.globals.cam_target : 0;
-    if (at_ed && !v->shot.look_perso) shot_target(v, &target);
-    v->shot.glides = glide;
+    fixed_shot f;
+    tc_vec3 target;
+    if (!fixed_shot_of(v, e, &f)) return false;
+    target = f.point;
+    v->shot.look_perso = f.at_perso && !shot_target(v, f.target, &target) ? f.target : 0;
+    v->shot.glides = f.glide;
     if (!v->shot.on) { /* B8: from where the camera is, or put at the place; the look starts at its point */
-        v->shot.glide_from = v->shot.eye = glide ? v->camera.position : place;
+        v->shot.glide_from = v->shot.eye = f.glide ? v->camera.position : f.place;
         v->shot.glide_t = 0;
-        v->shot.glide_time = fmaxf(TC_VIEW_GLIDE_MIN, fminf(TC_VIEW_GLIDE_MAX,
-                                                            tc_v3_distance(place, v->shot.eye) / TC_VIEW_GLIDE_SPEED));
-        v->shot.look = at_ed ? target : point;
+        v->shot.glide_time = tc_cine_glide_time(tc_v3_distance(f.place, v->shot.eye));
+        v->shot.look = target;
     }
-    if (at_ed) v->shot.look = target;
-    else if (ease && steps > 1) /* 1 / steps of the way per camera tick (30 a second) */
-        v->shot.look = tc_v3_add(v->shot.look, tc_v3_scale(tc_v3_sub(point, v->shot.look),
-                                                             1 - powf(1 - 1 / steps, dt * 30)));
-    else v->shot.look = point;
+    if (!f.at_perso && f.ease > 1) /* 1 / ease of the way per camera tick (30 a second) */
+        v->shot.look = tc_v3_add(v->shot.look, tc_v3_scale(tc_v3_sub(target, v->shot.look),
+                                                             1 - powf(1 - 1 / f.ease, dt * 30)));
+    else v->shot.look = target;
     v->shot.glide_t += dt;
-    v->shot.eye = glide ? glide_eye(v, place, v->shot.look) : place;
+    v->shot.eye = f.glide ? glide_eye(v, f.place, v->shot.look) : f.place;
     look_from(v, v->shot.eye, v->shot.look, v->shot.look_perso != 0, dt);
     return true;
 }
@@ -559,30 +576,27 @@ static void update_scripts_eye(tc_viewer *v, int shot, float dt) {
     tc_game *p = v->game;
     tc_viewer_shot *s = &v->shot;
     const tc_ed_ai *e = p->main.has_driver ? &p->main.driver : NULL;
+    fixed_shot f;
     tc_vec3 place;
-    bool glide;
     if (!p->has_cast) return;
-    if (!p->use_ai || !e || e->camera < 0 || v->director || shot != TC_CAM_SHOT_FIXED ||
-        !cam_v(e, TC_AI_CAMERA_FIXED_PLACE, &place)) {
+    if (!p->use_ai || !e || v->director || shot != TC_CAM_SHOT_FIXED || !fixed_shot_of(v, e, &f)) {
         s->scripts_on = false;
         tc_cast_set_scripts_eye(&p->cast, false, tc_v3(0, 0, 0));
         return;
     }
-    glide = cam_f(e, TC_AI_CAMERA_FIXED_GLIDE) == 1;
+    place = f.place;
     if (!s->scripts_on || tc_v3_distance(place, s->scripts_place) > 1e-3f) { /* a new place: from where it was */
         s->scripts_from = s->scripts_on ? s->scripts_eye : v->camera.position;
         s->scripts_place = place;
         s->scripts_t = 0;
-        s->scripts_time = fmaxf(TC_VIEW_GLIDE_MIN, fminf(TC_VIEW_GLIDE_MAX,
-                                                         tc_v3_distance(place, s->scripts_from) / TC_VIEW_GLIDE_SPEED));
+        s->scripts_time = tc_cine_glide_time(tc_v3_distance(place, s->scripts_from));
         s->scripts_on = true;
     }
     if (s->on) { /* shown (update_fixed): its own eye; were it taken back now, the rest of the way from here */
         s->scripts_eye = s->scripts_from = s->eye;
         s->scripts_t = 0;
-        s->scripts_time = fmaxf(TC_VIEW_GLIDE_MIN, fminf(TC_VIEW_GLIDE_MAX,
-                                                         tc_v3_distance(place, s->eye) / TC_VIEW_GLIDE_SPEED));
-    } else if (!glide) s->scripts_eye = place;
+        s->scripts_time = tc_cine_glide_time(tc_v3_distance(place, s->eye));
+    } else if (!f.glide) s->scripts_eye = place;
     else { /* the glide's timing and smoothstep (update_fixed), along the straight line */
         float u, k;
         if (!v->paused) s->scripts_t += dt;
@@ -666,6 +680,116 @@ static void director_follow(tc_viewer *v, const tc_ed_ai *e, int shot, tc_cam_ta
                                                                * turn kept on top */
 }
 
+/* ---- the cameras the scripts drive themselves (tc_cine.h) ---- */
+
+/* Whether the level's cast drives the cameras itself: it has cameras standing in it (the Special Edition's). Elsewhere the
+ * main camera's target is read by the fix camera's own script, whose shots say when it matters (retail Transit's and
+ * cavedoc's scripts leave it on somebody for 12 to 16 s while the camera follows Ed). */
+static bool cast_drives_cameras(const tc_level *l) {
+    uint32_t i;
+    for (i = 0; i < l->cast.count; i++)
+        if (l->cast.entries[i].flags2 & TC_CAST2_CAMERA) return true;
+    return false;
+}
+
+/* The place to follow the perso `target` from (port: the exe's follow turns behind him; this keeps the side of him the
+ * camera came from, at the follow's distance and elevation, nearer when something is in the way). False: he is not
+ * there. */
+#define TC_VIEW_OTHER_TIME 0.4f      /* s: the distance's easing */
+static bool follow_other(tc_viewer *v, int32_t target, float dt, tc_vec3 *place) {
+    const tc_game *p = v->game;
+    tc_viewer_shot *s = &v->shot;
+    tc_vec3 at, aim, dir;
+    float clear;
+    if (!tc_cast_drawn_position(&p->cast, target, p->tick_time / TC_ED_AI_TICK, &at)) return false;
+    aim = tc_v3_add(at, tc_v3(0, 0, TC_CAM_AIM_HEIGHT));
+    if (s->other != target) {
+        dir = tc_v3_sub(v->camera.position, at);
+        dir.z = 0;
+        dir = tc_v3_length(dir) > 1e-3f ? tc_v3_normalize(dir) : tc_v3(0, -1, 0);
+        s->other_dir = tc_v3(dir.x * cosf(TC_CAM_ELEVATION), dir.y * cosf(TC_CAM_ELEVATION), sinf(TC_CAM_ELEVATION));
+    }
+    clear = shot_clearance(v, aim, s->other_dir, TC_CAM_DISTANCE);
+    if (s->other != target) s->other_distance = clear;
+    else s->other_distance += (clear - s->other_distance) * (1 - expf(-dt / TC_VIEW_OTHER_TIME));
+    s->other = target;
+    *place = tc_v3_add(aim, tc_v3_scale(s->other_dir, s->other_distance));
+    return true;
+}
+
+/* What they ask for, as the shot of the fix camera it comes to (v->shot.cine filled), or `shot` as it was:
+ *   - the view given to another camera, or the main one told to stay: the fixed shot, at its place, on its target (a
+ *     reveal when that is not Ed, else a framing the player may override);
+ *   - a follow of Ed, whichever camera does it: the play camera's own;
+ *   - a follow of another perso: the fixed shot, from where that camera stands, or for the main one from where it would
+ *     follow him (follow_other: Land's opening shows the guards who drop in), unless a director's own shot is on;
+ *   - Ed and the guard he fights (mode 5): the follow on an axis.
+ * The main camera's mode 6 is the director's (update_director). */
+static int cine_shot(tc_viewer *v, int shot, float dt) {
+    const tc_game *p = v->game;
+    struct tc_viewer_cine_shot *s = &v->shot.cine;
+    const tc_ai_globals *g;
+    const tc_cine_camera *cam, *shown;
+    bool main_target;
+    memset(s, 0, sizeof *s);
+    if (!p->has_cast || !p->main.has_driver) return shot;
+    g = &p->cast.globals;
+    shown = tc_cast_shown_camera(&p->cast);
+    cam = shown ? shown : &g->cine.main_camera;
+    s->target = shown ? cam->target : g->cam_target;
+    s->sig = tc_v3((float)g->cine.owner, (float)g->cine.owner_serial, (float)cam->serial);
+    main_target = s->target == 0 || tc_cast_is_main_id(&p->cast, s->target);
+    if (!shown && cam->mode == TC_CINE_WATCH) return shot;
+    if (tc_cine_pairs(cam)) {
+        s->on = s->pair = true;
+        return TC_CAM_SHOT_AXIS;
+    }
+    if (!tc_cine_stays(&g->cine, cam) && (!shown || main_target)) {
+        bool director = shot == TC_CAM_SHOT_FIXED || shot == TC_CAM_SHOT_RAIL || shot == TC_CAM_SHOT_NEAR ||
+                        shot == TC_CAM_SHOT_AXIS || shot == TC_CAM_SHOT_MIRROR;
+        if (main_target || director || !cast_drives_cameras(v->level) || !follow_other(v, s->target, dt, &s->place)) {
+            v->shot.other = 0;
+            return shot;
+        }
+        s->sig = tc_v3((float)s->target, -1, 0);
+        s->on = s->glides = true;
+        return TC_CAM_SHOT_FIXED;
+    }
+    v->shot.other = 0;
+    s->glides = cam->placed && cam->glides;
+    if (cam->placed) s->place = cam->place;
+    else if (!shown || !tc_cast_drawn_position(&p->cast, g->cine.owner, p->tick_time / TC_ED_AI_TICK, &s->place))
+        return shot;
+    s->on = true;
+    return TC_CAM_SHOT_FIXED;
+}
+
+/* Mode 5 (tc_cine_pair_view): the follow's pivot moved off Ed towards the other, its axis from the side the scripts give,
+ * its distance to hold them both. Blocked that way (a wall, or the gap too narrow for half of it), the plain follow, as
+ * the exe's does (FUN_004a6fe0), for a while at least: not back and forth while they circle. */
+#define TC_VIEW_PAIR_TIME 0.4f       /* s: the pivot's easing between Ed and the pair's look point */
+#define TC_VIEW_PAIR_CLEAR 0.5f      /* of the distance that must be free ... */
+#define TC_VIEW_PAIR_BLOCKED 1.5f    /* ... else the plain follow for these s */
+static void pair_follow(tc_viewer *v, tc_cam_target *t, float dt) {
+    const tc_game *p = v->game;
+    const tc_cine_camera *shown = tc_cast_shown_camera(&p->cast);
+    const tc_cine_camera *cam = shown ? shown : &p->cast.globals.cine.main_camera;
+    tc_vec3 aim = tc_v3(0, 0, TC_CAM_AIM_HEIGHT), ed = tc_v3_add(ed_drawn(v), aim), other, look, dir;
+    float distance, ease = 1 - expf(-dt / TC_VIEW_PAIR_TIME);
+    v->shot.pair_blocked = fmaxf(0, v->shot.pair_blocked - dt);
+    if (v->cam.first_person || v->shot.overridden ||
+        !tc_cast_drawn_position(&p->cast, cam->second, p->tick_time / TC_ED_AI_TICK, &other)) return;
+    other = tc_v3_add(other, aim);
+    if (!tc_cine_pair_view(cam, ed, other, TC_CAMERA_HFOV_43, &look, &dir, &distance)) return;
+    if (shot_clearance(v, look, dir, distance) < TC_VIEW_PAIR_CLEAR * distance) v->shot.pair_blocked = TC_VIEW_PAIR_BLOCKED;
+    if (v->shot.pair_blocked > 0) return;
+    v->shot.pair_shift = tc_v3_add(v->shot.pair_shift, tc_v3_scale(tc_v3_sub(look, ed), ease)); /* against its decay */
+    t->shot_distance = distance;
+    t->shot_elevation = TC_CAM_ELEVATION;
+    t->shot_axis = true;
+    t->shot_yaw = atan2f(-dir.x, -dir.y) + v->shot.look_yaw;
+}
+
 /* The player and the directors (port; the user, 2026-11-16: "don't let custom camera scripts take over if the user has
  * already moved the camera"; docs/CAMERA.md "Player and directors"). The original locked the player's camera keys in
  * every one of these shots (camera B5, B8, B10, B20, B22 set dsg8 = 1); here they are hints the player can override:
@@ -695,7 +819,7 @@ static bool scripted_shot(tc_viewer *v, int shot, tc_cam_target *t, float dt, bo
     const tc_ed_ai *e = p->main.has_driver ? &p->main.driver : NULL;
     bool eye = shot == TC_CAM_SHOT_FIXED || shot == TC_CAM_SHOT_RAIL;
     bool follow = shot == TC_CAM_SHOT_NEAR || shot == TC_CAM_SHOT_AXIS || shot == TC_CAM_SHOT_MIRROR;
-    bool directing = e && e->camera >= 0 && (eye || follow);
+    bool directing = e && (e->camera >= 0 || v->shot.cine.on) && (eye || follow);
     bool turned;
     bool reveal;
     tc_vec3 sig = tc_v3(0, 0, 0);
@@ -719,7 +843,8 @@ static bool scripted_shot(tc_viewer *v, int shot, tc_cam_target *t, float dt, bo
     if (directing) { /* what the scripts gave: a new one takes the camera again */
         uint32_t k = shot == TC_CAM_SHOT_FIXED ? TC_AI_CAMERA_FIXED_PLACE : shot == TC_CAM_SHOT_RAIL ? 82u
                    : shot == TC_CAM_SHOT_NEAR ? 76u : 100u;
-        if (!cam_v(e, k, &sig)) sig = tc_v3(cam_f(e, k), shot == TC_CAM_SHOT_NEAR ? cam_f(e, 77) : 0, 0);
+        if (v->shot.cine.on) sig = v->shot.cine.sig;
+        else if (!cam_v(e, k, &sig)) sig = tc_v3(cam_f(e, k), shot == TC_CAM_SHOT_NEAR ? cam_f(e, 77) : 0, 0);
     }
     if (shot != v->shot.seen || tc_v3_distance(sig, v->shot.sig) > 1e-3f) {
         v->shot.seen = shot;
@@ -731,7 +856,7 @@ static bool scripted_shot(tc_viewer *v, int shot, tc_cam_target *t, float dt, bo
         v->shot.has_cur = false;
         v->shot.on = false; /* entered afresh */
     }
-    reveal = shot == TC_CAM_SHOT_FIXED && e && e->camera >= 0 && fixed_reveal(v, e);
+    reveal = directing && shot == TC_CAM_SHOT_FIXED && fixed_reveal(v, e);
     /* a framing arriving while the player is (or was just) turning the camera: his */
     if (directing && !v->shot.on && !v->shot.released && !reveal && v->shot.since_look < TC_VIEW_OWN_RECENT)
         v->shot.overridden = true;
@@ -757,7 +882,8 @@ static bool scripted_shot(tc_viewer *v, int shot, tc_cam_target *t, float dt, bo
         if (shot == TC_CAM_SHOT_FIXED) on = update_fixed(v, e, dt);
         else if (shot == TC_CAM_SHOT_RAIL) on = update_rail(v, e, dt);
         else if (follow) {
-            director_follow(v, e, shot, t, dt);
+            if (v->shot.cine.on) pair_follow(v, t, dt);
+            else director_follow(v, e, shot, t, dt);
             on = t->shot_distance > 0;
             if (v->shot.overridden) t->shot_axis = false; /* his to turn */
         }
@@ -865,7 +991,7 @@ void tcv_update_camera(tc_viewer *v, float dt, bool fresh) {
         /* riding on a sliding stage (the skier is the player there: the cast's main alias; Ed's own slides on the walking
          * levels use the same card and keep the walking camera, his scripts setting the shot to 0): tc_viewer_camera_shot */
         if (p->use_ai && p->main.has_driver && p->main.driver.dyn.card_type == 2 && v->level->cast.main_alias != 0) v->ski_shot = true;
-        t.shot = tc_viewer_camera_shot(v);
+        t.shot = cine_shot(v, tc_viewer_camera_shot(v), dt);
         t.chase = 0;
         if (who.kind == TC_GAME_MAIN_CHARACTER) tc_main_camera_target(&p->main, &t); /* the car says where to look */
         t.world = &p->world;
@@ -883,6 +1009,8 @@ void tcv_update_camera(tc_viewer *v, float dt, bool fresh) {
             if (v->shot.blending) /* the follow's own yaw under the shown one, with the player's turn since */
                 v->camera.yaw = wrap_pi(v->shot.live_yaw + wrap_pi(v->camera.yaw - v->shot.shown_yaw));
             v->shot.blend_want = false;
+            v->shot.pair_shift = tc_v3_scale(v->shot.pair_shift, expf(-dt / TC_VIEW_PAIR_TIME)); /* pair_follow's */
+            t.position = tc_v3_add(t.position, v->shot.pair_shift);
             if (!update_director(v, fresh) && !scripted_shot(v, t.shot, &t, dt, fresh)) tc_cam_update(&v->cam, &v->camera, &t, dt);
             if (v->shot.blend_want) {
                 v->shot.blend_want = false;
@@ -899,6 +1027,8 @@ void tcv_update_camera(tc_viewer *v, float dt, bool fresh) {
             g->cam_now[0] = d - 0.3f, g->cam_now[1] = d + 0.3f, g->cam_now[2] = d - 1.3f, g->cam_now[3] = d + 3;
             g->cam_now[4] = 0, g->cam_now[5] = 0.05f, g->cam_now[6] = v->cam.elevation, g->cam_now[7] = 0;
             g->has_cam_now = isfinite(d) && isfinite(v->cam.elevation);
+            g->cine.eye = v->camera.position;
+            g->cine.has_eye = true;
         }
         v->looked = false;
         v->look_yaw_frame = v->look_rise_frame = 0;

@@ -112,6 +112,83 @@ static void skin_checks(tc_menu *m, const char *dir) {
     tc_options_set_skin(&m->options, "");
 }
 
+/* The quads' count after a build (what a page drew). */
+static uint32_t drawn(tc_menu *m) {
+    tc_menu_build(m, 16.0f / 9);
+    return m->quad_count;
+}
+
+/* The inventory (tc_menu.h TC_MS_INVENTORY): the exe's three pages as read (menu.py INVP), their values from the save
+ * values, the keys; the Special Edition's from its texts (INVS). */
+static void inventory_checks(tc_menu *m) {
+    tc_inventory inv;
+    const tc_menu_inv_page *pg = &m->data.inv_pages[TC_MENU_INV_PARTS];
+    int pages[8], k, objects = 0, values = 0;
+    uint32_t base, head;
+    check(m->data.inv_page_count == TC_MENU_INV_PAGES && !strcmp(pg->name, "Inventor") &&
+              !strcmp(m->data.inv_pages[TC_MENU_INV_TALLY].name, "Inventor2") &&
+              !strcmp(m->data.inv_pages[TC_MENU_INV_MAP].name, "Inventor_MapSud0"),
+          "the inventory's pages: Inventor, Inventor2, Inventor_MapSud0");
+    for (k = 0; k < pg->item_count; k++) {
+        objects += pg->items[k].type == TC_MENU_INV_OBJECT;
+        values += pg->items[k].type == TC_MENU_INV_VALUE;
+    }
+    check(objects == 6 && values == 6 && pg->layer_count == 2 &&
+              strstr(m->data.images[pg->layers[1].image].name, "GREENCIRCLE"),
+          "Inventor: Doc's six things and their counts round GREENCIRCLE");
+    check(m->data.inv_pages[TC_MENU_INV_TALLY].item_count == 23, "Inventor2: 2 icons, 10 names, 10 counts, the total");
+    check(m->data.inv_pages[TC_MENU_INV_MAP].layer_count == 1 &&
+              strstr(m->data.images[m->data.inv_pages[TC_MENU_INV_MAP].layers[0].image].name, "Sud0Inv"),
+          "Inventor_MapSud0: the map (Vignette.cnt's Sud0Inv)");
+
+    memset(&inv, 0, sizeof inv);
+    inv.valid = true;
+    snprintf(inv.level, sizeof inv.level, "sud0");
+    snprintf(inv.sector, sizeof inv.sector, "sctsud15");
+    for (k = 1; k <= 6; k++) inv.values[k] = -1;
+    tc_menu_set_inventory(m, &inv);
+    tc_menu_show(m, TC_MS_INVENTORY);
+    check(tc_menu_inv_pages(m, pages) == 3 && pages[0] == TC_MENU_INV_PARTS && pages[2] == TC_MENU_INV_MAP,
+          "retail: Doc's things, the tally, the map");
+    base = drawn(m);
+    check(base > 6 * 4, "Doc's things page draws its icons and counts");
+    tc_menu_input_press(m, TC_MI_PAGE);
+    tc_menu_input_press(m, TC_MI_PAGE);
+    check(m->inv_page == 2, "the key twice: the map");
+    head = drawn(m);
+    snprintf(m->inventory.level, sizeof m->inventory.level, "north");
+    check(drawn(m) == head - 1, "Ed's head on the map in sud0 only");
+    tc_menu_input_press(m, TC_MI_PAGE);
+    check(m->inv_page == 0, "and round again");
+    tc_menu_input_press(m, TC_MI_LEFT);
+    check(m->inv_page == 2, "Left: the page before");
+    tc_menu_input_press(m, TC_MI_BACK);
+    check(tc_menu_take_command(m) == TC_MC_RESUME, "Esc: back to the game");
+
+    if (!m->data.se_text_count) {
+        printf("  (no Special Edition inventory texts: its pages unchecked)\n");
+        tc_menu_show(m, TC_MS_MAIN);
+        return;
+    }
+    check(!strcmp(tc_menu_se_text(m, 2), "Karota") && !strcmp(tc_menu_se_text(m, 100), "Stick"),
+          "the Special Edition's texts (TEXT.INV): Karota, Stick");
+    inv.edition = 1;
+    inv.powers = 0x80 | 8;
+    inv.values[0] = 12;
+    inv.values[6] = 2;
+    snprintf(inv.level, sizeof inv.level, "LeCanyon");
+    tc_menu_set_inventory(m, &inv);
+    tc_menu_show(m, TC_MS_INVENTORY);
+    check(tc_menu_inv_pages(m, pages) == 2 && pages[0] == TC_MENU_INV_SE_ITEMS && pages[1] == TC_MENU_INV_SE_WORLDS,
+          "the Special Edition: its items, its worlds");
+    check(tc_menu_item_count(m, TC_MS_INVENTORY) == 4, "items held: the blowpipe, the glider, the bees, the spring");
+    check(drawn(m) > 20, "its items page draws");
+    tc_menu_input_press(m, TC_MI_PAGE);
+    check(m->selected[TC_MS_INVENTORY] == 3 && tc_menu_item_count(m, TC_MS_INVENTORY) == 11,
+          "its worlds open on Ed's (Canyon, the fourth)");
+    tc_menu_show(m, TC_MS_MAIN);
+}
+
 static void menu_checks(const char *dir) {
     char path[512];
     size_t size;
@@ -130,11 +207,14 @@ static void menu_checks(const char *dir) {
     check(data && tc_menu_load(&m, data, size) == TC_OK, "menu.ttmn loads");
     free(data);
     if (!m.loaded) return;
-    check(m.data.font_count == 2 && !strcmp(m.data.fonts[0].name, "TitleEd") && !strcmp(m.data.fonts[1].name, "FontPC"),
-          "its fonts: TitleEd, FontPC");
-    check(m.data.image_count == 2 && m.data.bg_count == 2 && strstr(m.data.images[0].name, "TTSPACE_BKGRND") &&
+    check(m.data.font_count == 5 && !strcmp(m.data.fonts[0].name, "TitleEd") && !strcmp(m.data.fonts[1].name, "FontPC") &&
+              !strcmp(m.data.fonts[2].name, "FontLips") && !strcmp(m.data.fonts[3].name, "FontFix3D") &&
+              !strcmp(m.data.fonts[4].name, "FontEd"),
+          "its fonts: TitleEd, FontPC; the inventory's FontLips, FontFix3D, FontEd");
+    check(m.data.image_count >= 2 && m.data.bg_count == 2 && strstr(m.data.images[0].name, "TTSPACE_BKGRND") &&
               strstr(m.data.images[1].name, "TTSPACE_STARS"),
           "its backgrounds: TTSPACE_BKGRND, TTSPACE_STARS");
+    inventory_checks(&m);
     check(!strcmp(label(&m, TC_MS_MAIN, 0), "START GAME") && !strcmp(label(&m, TC_MS_MAIN, 1), "EXTRAS") &&
               !strcmp(label(&m, TC_MS_MAIN, 2), "OPTIONS") && !strcmp(label(&m, TC_MS_MAIN, 3), "EXIT GAME") &&
               tc_menu_item_count(&m, TC_MS_MAIN) == 4,
@@ -396,7 +476,7 @@ static void menu_checks(const char *dir) {
     }
     if (g_prefix) {
         static const char *names[] = {"main", "start", "new", "new_erase", "load", "delete", "delete_erase", "options", "game",
-                                      "customize", "extras"};
+                                      "customize", "extras", "inventory"};
         static const char *levels[] = {"sud0", "Totalski", "cock01", "carota", "LeCanyon", "north", "marmite", "Land", "bar"};
         tc_menu_game many[9];
         memset(many, 0, sizeof many);
@@ -455,9 +535,10 @@ static void picture(const tc_menu *m, const char *path, int W, int H) {
         }
         if (l->image >= m->data.image_count) continue; /* the swirl: the frontend's own picture */
         im = &m->data.images[l->image];
-        for (y = 0; y < H; y++)
-            for (x = 0; x < W; x++) {
-                float s = ((float)x + 0.5f) / W, t = ((float)y + 0.5f) / H, c[4], a;
+        for (y = (int)(l->rect[1] * H); y < (int)(l->rect[3] * H); y++)
+            for (x = (int)(l->rect[0] * W); x < (int)(l->rect[2] * W); x++) {
+                float s = ((float)x + 0.5f - l->rect[0] * W) / ((l->rect[2] - l->rect[0]) * W);
+                float t = ((float)y + 0.5f - l->rect[1] * H) / ((l->rect[3] - l->rect[1]) * H), c[4], a;
                 float u = (1 - s) * (1 - t) * l->uv[0][0] + s * (1 - t) * l->uv[1][0] + (1 - s) * t * l->uv[2][0] + s * t * l->uv[3][0];
                 float v = (1 - s) * (1 - t) * l->uv[0][1] + s * (1 - t) * l->uv[1][1] + (1 - s) * t * l->uv[2][1] + s * t * l->uv[3][1];
                 float *p = img + 3 * (y * W + x);

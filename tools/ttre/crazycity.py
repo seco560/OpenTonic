@@ -59,6 +59,26 @@ def retail(b, rel, flags=None):
     return b.copied[name], flags
 
 
+def retail_glow(b, rel):
+    """A retail picture drawn added to the sky in the game (the fireworks: a burst on solid black, no transparency),
+    made see-through here: its alpha its brightness, its colour brought back up to full. Drawn as an ordinary cut-out
+    the black square showed (2026-12-12, the user: "wonky")."""
+    out = os.path.normpath(os.path.join(b.src, '..', '..', '..'))
+    src = os.path.join(out, 'Textures', rel + '.png')
+
+    def picture():
+        w, h, px = ct.read_png(src)
+        rgba = bytearray(px)
+        for i in range(0, len(rgba), 4):
+            a = max(rgba[i], rgba[i + 1], rgba[i + 2])
+            if a:
+                for c in range(3):
+                    rgba[i + c] = min(255, rgba[i + c] * 255 // a)
+            rgba[i + 3] = a
+        return w, h, bytes(rgba)
+    return cq.own(b, 'cc_glow_' + rel.replace('/', '_'), picture, ig.TRANSPARENT)
+
+
 def paint(b, name, picture, flags=None):
     """A picture painted here (crazypaint), into the level's folder."""
     return cq.own(b, 'cc_' + name, picture, ct.WRAP if flags is None else flags)
@@ -238,9 +258,18 @@ def bathtub_car(b, at, angle, colour_seed):
                           (f[0] + s * 0.2, f[1] - c * 0.2, f[2] + 0.2), (f[0] - s * 0.2, f[1] + c * 0.2, f[2] + 0.2)])
 
 
-def firework(b, key, at, size):
-    """A burst over the roofs: a picture facing every way (three crossed squares), lit full."""
+def firework(b, key, at, size, look=None):
+    """A burst over the roofs, lit full: one picture turned to `look` (where it is seen from: the sky's), else facing
+    every way (three crossed squares: the small ones on the roofs)."""
     x, y, z = at
+    if look is not None:
+        f = ct.norm(ct.sub(look, at))
+        side = ct.norm((-f[1], f[0], 0.0))
+        up = ct.cross(side, f)
+        h = size / 2
+        glowing(b, key, [ct.add(at, ct.add(ct.mul(side, sx * h), ct.mul(up, sz * h))) for sx, sz in
+                         ((1, -1), (-1, -1), (-1, 1), (1, 1))])
+        return
     for k in range(3):
         a = k * math.pi / 3
         dx, dy = math.cos(a) * size / 2, math.sin(a) * size / 2
@@ -419,11 +448,9 @@ class Strip(District):
                                                                                  ((250, 240, 210), (240, 225, 190)),
                                                                                  ((120, 70, 40), (100, 60, 35))][i], 6)),
                                 (cx, cy), r, roof + dz, roof + dz + 1.4, 14, cap=None, solid=False, r1=r * 0.85)
-            elif thing == 'cd':
-                b.face(b.tex('xx_cd_NZ', 0), upright((cx - 4.0, cy), (cx + 4.0, cy), roof + 5.0, roof + 13.0), fit=True,
-                       solid=False)
-                b.face(b.tex('xx_cd_NZ', 0), upright((cx + 4.0, cy), (cx - 4.0, cy), roof + 5.0, roof + 13.0), fit=True,
-                       solid=False)
+            elif thing == 'cd':  # the disco's giant CD on a steel post (2026-12-12: a real disc, crazytown.cd_mesh)
+                cq.cylinder(b, b.tex('pt_aciervf'), (cx, cy), 0.25, roof, roof + 5.4, 8, solid=False)
+                ct.cd_mesh(b, (cx, cy, roof + 9.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0), 4.0)
             elif thing == 'cup':  # a coffee cup the size of a shed, steaming
                 cq.cylinder(b, paint(b, 'cupglaze', lambda: cp.checker((250, 250, 245), (240, 70, 90), 8)), (cx, cy),
                             2.0, roof + 4.0, roof + 7.0, 14, r1=2.6, solid=False)
@@ -607,7 +634,7 @@ class Strip(District):
                                              ('feu_artifice/feu_art_bleu06_ad', (-110.0, -55.0, 50.0), 20.0),
                                              ('feu_artifice/feu_art_verte07_ad', (-148.0, -20.0, 46.0), 14.0),
                                              ('feu_artifice/feu_art_orange07_ad', (-98.0, -30.0, 38.0), 12.0))):
-            firework(b, retail(b, rel, ig.TRANSPARENT), at, size)
+            firework(b, retail_glow(b, rel), at, size, look=(-120.0, 6.0, Z + 2.0))  # the promenade
 
 
 # ---- the Heights (north) ----
@@ -1212,7 +1239,122 @@ class Junkyard(District):
                                                                  Z + 3.0), (1.0, 1.0, 1.0))
 
 
-DISTRICTS = (Strip(), Heights(), Downtown(), Junkyard())
+# ---- the village (north-west, on the plateau) ----
+
+class Village(District):
+    """A hamlet on the plateau between the Heights and the Strip (2026-12-12, the user: "a bit of flourish over there,
+    maybe like a village side of the map"). No outline of its own: the land is flattened round it (flatten) and the
+    path from the Heights' overlook (T3, its open west end at the same height) leads in. Cottages round a green with a
+    well, a windmill, trees, a fence round the green, lanterns, its name over the way in."""
+    CENTRE = (-104.0, 124.0)
+    FZ = Heights.Z3                # its ground: the overlook's floor
+    R0, R1 = 30.0, 44.0            # flat within R0, back to the plateau's own by R1
+    rects = ()
+    paths = ([(-49.0, 150.0), (-62.0, 145.0), (-76.0, 138.0), (-90.0, 131.0), (-100.0, 126.0)],)
+    GATE = (-74.0, 137.0)
+    MILL = (-127.0, 140.0)
+    ANGLES = (1.35, 2.15, 2.95, 3.75, 4.55, 5.35, 6.05)  # the cottages round the green (the way in at ~0.45 left open)
+
+    def cottages(self):
+        cx, cy = self.CENTRE
+        return [(cx + 17.0 * math.cos(a), cy + 17.0 * math.sin(a)) for a in self.ANGLES]
+
+    def lamps(self):
+        out = [((self.CENTRE[0], self.CENTRE[1], self.FZ + 3.2), WARM, 9.0),
+               ((self.GATE[0], self.GATE[1], self.FZ + 4.5), AMBER, 10.0)]
+        for x, y in self.cottages():
+            f = ct.norm((self.CENTRE[0] - x, self.CENTRE[1] - y, 0.0))
+            out.append(((x + f[0] * 3.6, y + f[1] * 3.6, self.FZ + 2.8), WARM, 8.0))
+        return out
+
+    def flat(self, x, y):
+        """How much of the village's flat (x, y) is in: 1 within R0 of its middle or 4 of the path in, 0 past R1 / 9.
+        The path's strip makes the way from the overlook level with it (the plateau's bumps were up to 1.6 steep)."""
+        disc = ct.smoothstep(self.R1, self.R0, math.dist((x, y), self.CENTRE))
+        if disc >= 1.0 or not (-60.0 - self.R1 < x < -40.0 and 100.0 < y < 165.0):
+            return disc
+        return max(disc, ct.smoothstep(9.0, 4.0, ct.polyline_distance((x, y), self.paths[0])))
+
+    def build(self, b, land):
+        cx, cy, fz = self.CENTRE[0], self.CENTRE[1], self.FZ
+        stone, slate, wood = b.tex('mr_pierrocre'), b.tex('tt_ardoise'), b.tex('bs_murplanche1')
+        # the well: a stone ring, dark water, two posts and a little slate roof
+        cq.cylinder(b, stone, (cx, cy), 1.5, fz - 0.4, fz + 0.9, 14, cap=None)
+        b.face(b.tex('o_fouTXY', ct.WRAP), ct.ring((cx, cy), 1.3, 14, fz + 0.4), (2.0, 2.0), solid=False,
+               lit=ig.baked_light((0.35, 0.4, 0.55)))
+        cq.cylinder(b, stone, (cx, cy), 1.3, fz + 0.9, fz + 0.95, 14, cap=None)
+        for sx in (-1.3, 1.3):
+            cq.box(b, wood, cx + sx - 0.12, cy - 0.12, cx + sx + 0.12, cy + 0.12, fz + 0.9, fz + 3.0, size=(0.5, 1.0))
+        for side in (-1, 1):
+            b.face(slate, [(cx - 1.8, cy, fz + 3.6), (cx + 1.8, cy, fz + 3.6), (cx + 1.8, cy + side * 1.4, fz + 2.8),
+                           (cx - 1.8, cy + side * 1.4, fz + 2.8)][::side], (1.5, 1.5), solid=False)
+            b.face(slate, [(cx - 1.8, cy, fz + 3.6), (cx + 1.8, cy, fz + 3.6), (cx + 1.8, cy + side * 1.4, fz + 2.8),
+                           (cx - 1.8, cy + side * 1.4, fz + 2.8)][::-side], (1.5, 1.5), solid=False)
+        cq.lantern(b, (cx, cy, fz + 2.6))
+        # a low fence round the green, open towards each cottage and the way in
+        fence = paint(b, 'fence', lambda: cp.planks(31, base=(150, 100, 60)))
+        n = 28
+        gaps = [a % (2 * math.pi) for a in self.ANGLES + (0.45,)]
+        for k in range(n):
+            a0, a1 = 2 * math.pi * k / n, 2 * math.pi * (k + 1) / n
+            mid = 0.5 * (a0 + a1)
+            if min(abs((mid - g + math.pi) % (2 * math.pi) - math.pi) for g in gaps) < 0.2:
+                continue
+            railing(b, fence, (cx + 9.0 * math.cos(a0), cy + 9.0 * math.sin(a0)),
+                    (cx + 9.0 * math.cos(a1), cy + 9.0 * math.sin(a1)), fz, 0.8, 0.12)
+        # the cottages, each with its door to the green, lit windows and a lantern by the door
+        walls = ('mr_maisonfou', 'mr_fou3', 'mr_poisvert', 'mr_fou5', 'mr_fou2', 'mr_pierrocre', 'mr_maisonfou')
+        rng = random.Random(1212)
+        for k, (x, y) in enumerate(self.cottages()):
+            hw, hd = rng.uniform(2.4, 3.0), rng.uniform(2.4, 3.0)
+            h = cq.House(b, (x - hw, y - hd, x + hw, y + hd), fz - 1.0, fz + rng.uniform(5.5, 7.5), walls[k], 1300 + k,
+                         upright=fz + 4.0)
+            dx, dy = cx - x, cy - y
+            front = (1 if dx > 0 else 3) if abs(dx) > abs(dy) else (2 if dy > 0 else 0)
+            h.door(b, front, 0.5, fz, 'bs_murplanche2')
+            for side in range(4):
+                h.windows(b, side, fz, 2, 1310 + k, skip={(0, 0), (0, 1)} if side == front else ())
+            f = ct.norm((dx, dy, 0.0))
+            wall_pt = h.face_point(front, 0.82, fz + 3.1)
+            cq.lantern(b, (wall_pt[0] + f[0] * 0.7, wall_pt[1] + f[1] * 0.7, fz + 2.7), wall_pt)
+        # the windmill on the rise behind, its sails to the green
+        ct.windmill(b, land, self.MILL, self.CENTRE)
+        # trees round the edge
+        tree = b.tex('vg_arbregeoNZ', 0)
+        homes = self.cottages() + [self.MILL]
+        planted = 0
+        while planted < 16:
+            a, r = rng.uniform(0, 2 * math.pi), rng.uniform(23.0, 33.0)
+            x, y = cx + r * math.cos(a), cy + r * math.sin(a)
+            if min(math.dist((x, y), q) for q in homes) < 7.0 or math.dist((x, y), self.GATE) < 6.0:
+                continue
+            if abs((a - 0.45 + math.pi) % (2 * math.pi) - math.pi) < 0.35:
+                continue  # the way in
+            crossed(b, tree, x, y, land.height(x, y) - 0.1, 5.0, rng.uniform(5.5, 8.0), rng.uniform(0, 3),
+                    solid_trunk=True)
+            planted += 1
+        # its name over the way in, on two posts
+        gx, gy = self.GATE
+        f = ct.norm((cx - gx, cy - gy, 0.0))
+        side = (-f[1], f[0])
+        z = land.height(gx, gy)
+        posts = [(gx + side[0] * 3.2 * s, gy + side[1] * 3.2 * s) for s in (-1, 1)]
+        for px, py in posts:
+            cq.box(b, wood, px - 0.2, py - 0.2, px + 0.2, py + 0.2, z - 0.5, z + 5.2, size=(0.5, 2.0))
+        sign = paint(b, 'neon_village', lambda: cp.neon('LITTLE CRAZY', (255, 200, 90), 512, 96))
+        (ax, ay), (bx, by) = posts
+        glowing(b, sign, [(ax, ay, z + 4.0), (bx, by, z + 4.0), (bx, by, z + 5.0), (ax, ay, z + 5.0)])
+        glowing(b, sign, [(bx, by, z + 4.0), (ax, ay, z + 4.0), (ax, ay, z + 5.0), (bx, by, z + 5.0)])
+
+
+VILLAGE = Village()
+DISTRICTS = (Strip(), Heights(), Downtown(), Junkyard(), VILLAGE)
+
+
+def flatten(x, y, h):
+    """The land's height at (x, y) with the village's flat laid over it (crazytown.Land, last)."""
+    t = VILLAGE.flat(x, y)
+    return h + (VILLAGE.FZ - h) * t if t > 0.0 else h
 
 
 # ---- what crazytown asks of them all (the old quarter included) ----

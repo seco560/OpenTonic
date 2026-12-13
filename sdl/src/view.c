@@ -1,5 +1,6 @@
 #include "view.h"
 #include <stddef.h>
+#include "menu.h"
 #include "util.h"
 
 static char skin_id[16]; /* view_set_skin: Ed's skin for the levels loaded from now on */
@@ -114,6 +115,7 @@ bool view_load(view *v, gpu *g, const char *ttlv_path, const tc_viewer_carry *ca
         return false;
     }
     v->has_viewer = true;
+    tc_viewer_set_course_record(&v->viewer, course_record_read(v->level.name));
 
     /* The debug menu's survey, from the levels' folder (tools/ttre/progress.py; none is fine: the menu says so). */
     char *survey_path = path_join(v->level.folder, "progress.ttpg");

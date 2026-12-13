@@ -640,6 +640,7 @@ typedef struct run {
     tc_ai_intel *intel;
     uint32_t slot;           /* 0 schedule, 1 + k rule k */
     bool meta_ran;           /* exe DAT_0051b01b */
+    bool proc9_resumed;      /* the value Proc9 left was restored with the action resumed (resume) */
 } run;
 
 static const tc_ai_node *N(const run *r, uint32_t i) { return &r->p->model->nodes[i]; }
@@ -1085,6 +1086,50 @@ static uint32_t zde_collect(tc_ai_perso *q, int32_t k, uint16_t mask, int32_t *i
     return n;
 }
 
+/* PROC 86 (00489a70, 0041fff0 over 00420170): the live persos, but q itself, with a zone of type mask meeting any of
+ * q's active zones of type own (or its part zones of that type): whom its blow reaches, or whose blow reaches it. */
+static uint32_t zde_collect_type(tc_ai_perso *q, uint16_t own, uint16_t mask, int32_t *ids, uint32_t cap) {
+    tc_ai_perso *o;
+    uint32_t n = 0, j;
+    if (!q->each) return 0;
+    for (j = 0; n < cap && (o = q->each(q->find_user, j)) != NULL; j++)
+        if (o != q && zde_meets(q, NULL, own, o, mask)) ids[n++] = o->self_id;
+    return n;
+}
+
+/* Whether the perso's ZDD zone k (1-based; < 0: any of them) holds the world point x (GAM_ZoneContains_0041f210). */
+static bool zdd_holds(const tc_ai_perso *q, int32_t k, tc_vec3 x) {
+    const tc_cast_entry *e = q->zones_of;
+    const float *m;
+    uint32_t z, j;
+    if (!e) return false;
+    m = e->zone_inverse;
+    if (q->zones_follow) x = global_to_local(q, tc_v3_sub(x, q->position));
+    else x = tc_v3(m[0] * x.x + m[1] * x.y + m[2] * x.z + m[3], m[4] * x.x + m[5] * x.y + m[6] * x.z + m[7],
+                   m[8] * x.x + m[9] * x.y + m[10] * x.z + m[11]);
+    for (z = 0; z < e->zone_count; z++) {
+        const tc_cast_zone *zn = &e->zones[z];
+        if (k >= 0 && (int32_t)zn->index != k) continue;
+        for (j = 0; j < zn->count; j++) {
+            const tc_cast_zone_prim *c = &zn->prims[j];
+            if (c->kind == 7 && tc_v3_distance(x, c->a) <= c->b.x) return true;
+            if (c->kind == 8 && x.x >= c->a.x && x.y >= c->a.y && x.z >= c->a.z && x.x <= c->b.x && x.y <= c->b.y &&
+                x.z <= c->b.z) return true;
+        }
+    }
+    return false;
+}
+
+/* PROC 80 (00489a70, GAM_ZdxStuff_00420420): the live persos, but q itself, whose origin is in q's ZDD zone k. */
+static uint32_t zdd_collect(tc_ai_perso *q, int32_t k, int32_t *ids, uint32_t cap) {
+    tc_ai_perso *o;
+    uint32_t n = 0, j;
+    if (!q->each || k < 0) return 0;
+    for (j = 0; n < cap && (o = q->each(q->find_user, j)) != NULL; j++)
+        if (o != q && zdd_holds(q, k, o->position)) ids[n++] = o->self_id;
+    return n;
+}
+
 /* ---- states (GAM_00437260 and friends) ---- */
 
 static bool state_allowed(const tc_ai_perso *p, uint32_t target, uint32_t *play) {
@@ -1227,6 +1272,13 @@ void tc_ai_speech_end(tc_ai_globals *g) {
     if (g->speaker) g->speaker->speaking = 0;
     g->speaker = NULL;
     g->speech = 0;
+}
+
+bool tc_ai_mode_requested(const tc_ai_motion *m, int mode) {
+    uint8_t k;
+    for (k = 0; k < m->mode_count; k++)
+        if (m->modes[k] == mode) return true;
+    return false;
 }
 
 bool tc_ai_set_state(tc_ai_perso *p, uint32_t state) { return state < p->model->state_count && change_state(p, state); }
@@ -1500,6 +1552,25 @@ static bool cond_on_context(uint32_t c) {
     return (c >= 31 && c <= 52) || (c >= 69 && c <= 76) || (c >= 91 && c <= 103) || c == 110;
 }
 
+#define SEE_HEIGHT 1.0f /* COND 76, port: the sight line above both origins */
+
+/* ---- the cameras the scripts drive (tc_cine.h) ---- */
+
+static tc_ai_globals *globals_of(tc_ai_perso *p) { return p->globals ? p->globals : &p->own_globals; }
+
+/* The camera a primitive names (its first argument): a level camera perso's own, else the main one. */
+static tc_cine_camera *camera_arg(run *r, uint32_t i, int k) {
+    value who = arg(r, i, k);
+    tc_ai_perso *q = who.type != V_PERSO ? NULL : who.i == 0 ? r->p : live(r->p, who.i);
+    return q && q->camera.is_camera ? &q->camera : &globals_of(r->p)->cine.main_camera;
+}
+
+/* The perso an argument names, as an id that means the same to everyone: 0 the main actor. */
+static int32_t perso_arg_id(run *r, uint32_t i, int k) {
+    value who = arg(r, i, k);
+    return who.type != V_PERSO ? 0 : who.i == 0 ? r->p->self_id : who.i;
+}
+
 static bool condition(run *r, uint32_t i) {
     tc_ai_perso *p = r->p;
     uint32_t c = N(r, i)->param;
@@ -1570,28 +1641,9 @@ static bool condition(run *r, uint32_t i) {
         value a = arg(r, i, 0), b = arg(r, i, c13 ? 2 : 1);
         int32_t k = c13 ? as_int(arg(r, i, 1)) : -1;
         const tc_ai_perso *za = a.type == V_PERSO ? (a.i == 0 ? p : live(p, a.i)) : NULL;
-        const tc_cast_entry *e = za ? za->zones_of : NULL;
-        const float *m;
-        tc_vec3 x, q;
-        uint32_t z, j;
-        if (!e) { if (c13) unknown(r, i); return false; }
+        if (!za || !za->zones_of) { if (c13) unknown(r, i); return false; }
         if (b.type != V_PERSO || b.i < 0) return false;
-        x = b.i == 0 ? p->position : perso_position(p, b.i);
-        m = e->zone_inverse;
-        if (za->zones_follow) q = global_to_local(za, tc_v3_sub(x, za->position));
-        else q = tc_v3(m[0] * x.x + m[1] * x.y + m[2] * x.z + m[3], m[4] * x.x + m[5] * x.y + m[6] * x.z + m[7],
-                       m[8] * x.x + m[9] * x.y + m[10] * x.z + m[11]);
-        for (z = 0; z < e->zone_count; z++) {
-            const tc_cast_zone *zn = &e->zones[z];
-            if (c13 && (int32_t)zn->index != k) continue;
-            for (j = 0; j < zn->count; j++) {
-                const tc_cast_zone_prim *c = &zn->prims[j];
-                if (c->kind == 7 && tc_v3_distance(q, c->a) <= c->b.x) return true;
-                if (c->kind == 8 && q.x >= c->a.x && q.y >= c->a.y && q.z >= c->a.z && q.x <= c->b.x && q.y <= c->b.y &&
-                    q.z <= c->b.z) return true;
-            }
-        }
-        return false;
+        return zdd_holds(za, k, b.i == 0 ? p->position : perso_position(p, b.i));
     } /* FUN_00498bb0: the main actor within d */
     case 57: return can_change_state(p, arg_param(r, i, 0));
     case 58: return p->wanted_state == arg_param(r, i, 0);
@@ -1668,8 +1720,38 @@ static bool condition(run *r, uint32_t i) {
         if (f & (TC_AI_CONTACT_WALL | TC_AI_CONTACT_OVERHANG | TC_AI_CONTACT_CEILING)) return (p->wall_touched & mask) != 0;
         return (p->report_high & 0x10000u) && (p->perso_touched & mask);
     }
-    case 30: case 38: case 64:
-        return false;    /* collision probes, zones, game state: not modelled yet */
+    case 75: { /* IsSpeechOver (COND_75_00498eb0 -> 0x418300, not decompiled: as META 7 waits, by what the name says):
+                * OP 24's perso, or Me, is not saying anything */
+        const tc_ai_perso *q = r->ctx ? live(p, r->ctx) : p;
+        return !q || !q->speaking;
+    }
+    case 76: { /* SeePerso(perso) (COND_76Etc_00499020 -> FUN_00498f10): nothing of the level stands between the two, each
+                * from its origin, or from a geometry of its own (SuperObject +0x34, not followed). Which way it faces and
+                * how far it is, the scripts ask apart. The exe walks the sectors of both and those they list; port: the
+                * whole static world, front faces, as FUNC 162. Port: both raised, its origins standing on the ground. */
+        const tc_ai_perso *me = r->ctx ? live(p, r->ctx) : p;
+        value who = arg(r, i, 0);
+        tc_vec3 from, d;
+        tc_hit hit;
+        float l;
+        if (!me) me = p;
+        from = me->position;
+        d = tc_v3_sub(perso_position(p, who.type == V_PERSO ? who.i : 0), from);
+        from.z += SEE_HEIGHT;
+        l = tc_v3_length(d);
+        return !(l > 1e-3f) || !me->world || !tc_collision_raycast_front(me->world, from, tc_v3_div(d, l), l, &hit);
+    }
+    case 82: { /* Camera_IsViewportOwner(camera, viewport) (COND_81Etc_00499d50) */
+        const tc_cine *cine = &globals_of(p)->cine;
+        return (camera_arg(r, i, 0) == &cine->main_camera ? 0 : perso_arg_id(r, i, 0)) == cine->owner;
+    }
+    case 30: { /* CollideMovingZDM(zone, offset) (COND_PathBlocked_004982e0): the host sweeps it */
+        int32_t zone = as_int(arg(r, i, 0));
+        tc_vec3 offset = argv3(r, i, 1);
+        return p->probe && p->probe(p->find_user, p, zone, offset);
+    }
+    case 38: case 64:
+        return false;    /* zones, game state: not modelled yet */
     default: unknown(r, i); return false;
     }
 }
@@ -1685,6 +1767,7 @@ static value function(run *r, uint32_t i) {
         uint32_t k = N(r, i)->param - 59;
         return v_float(which != 0 && g->has_cam_now ? g->cam_now[k] : defaults[k]);
     }
+    case 75: return v_int(camera_arg(r, i, 1)->mode); /* Function_Camera_GetState(viewport, camera) */
     case 0: { /* GetPosition: of OP 24's perso */
         value who = arg(r, i, 0);
         return v_vec(perso_position(p, who.type == V_PERSO ? who.i : r->ctx));
@@ -2139,6 +2222,14 @@ static bool proc_on_context(uint32_t c) {
            c == 146 || (c >= 203 && c <= 233) || (c >= 245 && c <= 248) || c == 254 || c == 291 || c == 292;
 }
 
+/* A line on show (GAM_004180a0: one at a time); false: none given, or another is on. */
+static bool start_speech(tc_ai_globals *g, tc_ai_perso *p, uint32_t line) {
+    if (line == 0 || p->speaking || g->speech) return false;
+    g->speech = p->speaking = line;
+    g->speaker = p;
+    return true;
+}
+
 static uint32_t procedure(run *r, uint32_t i) {
     uint32_t c = N(r, i)->param;
     tc_ai_perso *p = r->p;
@@ -2263,16 +2354,20 @@ static uint32_t procedure(run *r, uint32_t i) {
         set_mech_mode(p, mech[c - 51]);
         return 0;
     case 58: case 254: pr[0] = argf(r, i, 0); set_mech_mode(p, 10); return 0;
-    case 84: case 85: { /* Proc_ListAffectWithPersoTypeZDE(list, zone, type) (GAM_CollectNearby_0041fa70): the persos whose
-                         * zone of that type meets this one's (85, a module's zone: as the perso's own, port) */
-        int32_t k = list_arg(r, i, 0);
+    case 80: case 82: case 84: case 85: case 86: { /* PROC_CollectInZone80Etc_00489a70: the list becomes the persos that
+        * 80 Proc_ListAffectWithPersoZDD(list, zone): are in this one's ZDD zone; 84 Proc_ListAffectWithPersoTypeZDE(list,
+        * zone, type) (GAM_CollectNearby_0041fa70): have a ZDE zone of that type meeting this one's (82: of any type; 85,
+        * a module's zone: as the perso's own, port); 86 Proc_ListAffectTypeZDEWithTypeZDE(list, own type, type) */
+        int32_t k = list_arg(r, i, 0), zone = as_int(arg(r, i, 1));
         tc_ai_list *l = k >= 0 ? perso_list(p, (uint32_t)k) : NULL;
+        uint16_t type = c >= 84 ? (uint16_t)as_int(arg(r, i, 2)) : 0;
         if (!l) return 0;
-        l->count = (uint8_t)zde_collect(p, as_int(arg(r, i, 1)) - 1, (uint16_t)as_int(arg(r, i, 2)), l->ids, TC_AI_LIST_CAP);
+        if (c == 80) l->count = (uint8_t)zdd_collect(p, zone, l->ids, TC_AI_LIST_CAP);
+        else if (c == 86) l->count = (uint8_t)zde_collect_type(p, (uint16_t)zone, type, l->ids, TC_AI_LIST_CAP);
+        else l->count = (uint8_t)zde_collect(p, zone - 1, type, l->ids, TC_AI_LIST_CAP);
         list_store(p, (uint32_t)k, l);
         return 0;
     }
-    case 86: return 0; /* Proc_ListAffectTypeZDEWithTypeZDE: not ported */
     case 94: { /* Proc_ListSortByFamily(list, family) (AI_0048fe40): only that family's persos stay */
         int32_t k = list_arg(r, i, 0), fam = as_int(arg(r, i, 1));
         tc_ai_list *l = k >= 0 ? perso_list(p, (uint32_t)k) : NULL;
@@ -2614,6 +2709,13 @@ static uint32_t procedure(run *r, uint32_t i) {
         int16_t mode = g->cam_mode;
         int32_t cam_perso = g->cam_perso, target = g->cam_target;
         float focal = g->cam_focal;
+        tc_cine_camera *camera = camera_arg(r, i, 0);
+        /* (the main actor's own scripts write his camera's dsgvars: the fix's way, not the module's) */
+        if (c == 177 && p->main_actor != 0) tc_cine_set_mode(&g->cine, camera, (int16_t)as_int(arg(r, i, 1)));
+        if (camera != &g->cine.main_camera) { /* another camera than the one in use: what follows is the main one's */
+            if (c == 180) tc_cine_set_target(camera, perso_arg_id(r, i, 1));
+            return 0;
+        }
         if (c == 177) {
             value cam = arg(r, i, 0);
             mode = (int16_t)as_int(arg(r, i, 1));
@@ -2631,6 +2733,22 @@ static uint32_t procedure(run *r, uint32_t i) {
         }
         return 0;
     }
+    case 161: { /* ChangeCamera(viewport, reset the old one, how the new one is placed, camera): 1 at the old one's
+                 * place; 0, where it stands; 2 (FUN_004a16f0, its optimal place) as 0: unused */
+        tc_cine *cine = &globals_of(p)->cine;
+        tc_cine_camera *camera = camera_arg(r, i, 3);
+        if (as_int(arg(r, i, 0)) != 1) return 0; /* the only viewport */
+        if (as_int(arg(r, i, 2)) == 1 && cine->has_eye) tc_cine_put(cine, camera, cine->eye);
+        tc_cine_show(cine, camera == &cine->main_camera ? 0 : perso_arg_id(r, i, 3));
+        return 0;
+    }
+    case 183: tc_cine_put(&globals_of(p)->cine, camera_arg(r, i, 0), argv3(r, i, 1)); return 0; /* Camera_SetPosition */
+    case 186: /* Camera_SetAdditionnalTarget(camera, perso, 1: the pair's second (cine +0x14); else +0x18, unused) */
+        if (as_int(arg(r, i, 2)) == 1) tc_cine_set_second(camera_arg(r, i, 0), perso_arg_id(r, i, 1));
+        return 0;
+    case 187: /* Camera_SetApexParameters(camera, flag (+0xCD, not read), base, ratio, angle) */
+        tc_cine_set_pair(camera_arg(r, i, 0), argf(r, i, 2), argf(r, i, 3), argf(r, i, 4));
+        return 0;
     case 210: { /* DisplayVignetteDuring(picture, ms): queued for the host (tc_ai_globals.vignette) */
         tc_ai_globals *g = p->globals ? p->globals : &p->own_globals;
         uint32_t s = arg_param(r, i, 0);
@@ -2646,6 +2764,12 @@ static uint32_t procedure(run *r, uint32_t i) {
     }
     case 0: p->restart_requested = true; return 0; /* GameAction0: the host restarts (tc_ed_ai) */
     case 1: { tc_ai_globals *g = p->globals ? p->globals : &p->own_globals; g->pick_checkpoint = true; return 0; } /* GAM_00423e80 */
+    case 103: { /* StartSpeech(dialogue): as META 7 starts it, without the wait (COND 75 asks for its end) */
+        tc_ai_globals *g = globals_of(p);
+        uint32_t line = arg_param(r, i, 0);
+        if (g->speech_host && line != TC_AI_NONE) (void)start_speech(g, p, line);
+        return 0;
+    }
     case 104: { tc_ai_globals *g = p->globals ? p->globals : &p->own_globals; g->speech_stop = true; return 0; }
     case 118: { tc_ai_globals *g = p->globals ? p->globals : &p->own_globals; g->save_serial++; g->pick_checkpoint = true; return 0; } /* SaveGame: the host saves; GAM_00421720 picks the markers first */
     case 15: { /* PROC_12Etc_00488340 case 0xF (list): the list emptied, then the persos among this one's children, down
@@ -2684,7 +2808,7 @@ static uint32_t procedure(run *r, uint32_t i) {
         p->motion.detach = true;
         if (p != r->p) p->motion.detach_by_other = true;
         return 0;
-    case 25: case 26: case 32: case 33: case 80:
+    case 25: case 26: case 32: case 33:
     case 105: case 106: case 107: case 108:
     case 236: case 278: case 279: case 291: case 292:
         return 0; /* world, sound, text, camera and channel effects: no-ops for now */
@@ -2775,6 +2899,7 @@ static uint32_t meta_action(run *r, uint32_t i) {
     r->meta_ran = true;
     if (slot->node != i) { /* start */
         slot->node = i;
+        slot->proc9 = p->g_flags, slot->proc9_armed = p->g_armed; /* AI_00491680: kept with the action (resume) */
         switch (m) {
         case 4: { /* ChangeStateAndWait */
             uint32_t s = arg_param(r, i, 0);
@@ -2886,6 +3011,14 @@ static uint32_t meta_action(run *r, uint32_t i) {
             }
             break;
         }
+        case 30: case 31: { /* Action_Camera_GoToPosition(camera, place, within) (META_30Cont_0049daf0), GoToWP(camera,
+                    * waypoint) (META_31Cont_0049dc00: there within its radius): its mechanics carry the camera there (cine
+                    * flag 2, +0x50); port: in tc_cine_glide_time. a = the clock it arrives at */
+            tc_cine *cine = &globals_of(p)->cine;
+            tc_vec3 to = m == 30 ? argv3(r, i, 1) : waypoint_position(p, as_int(arg(r, i, 1)));
+            slot->a = (int32_t)tc_cine_send(cine, camera_arg(r, i, 0), cine->has_eye ? cine->eye : to, to);
+            break;
+        }
         case 40: slot->a = 0; break; /* not modelled: finish at once */
         default: unknown(r, i); slot->a = 0; break;
         }
@@ -2896,6 +3029,9 @@ static uint32_t meta_action(run *r, uint32_t i) {
         break;
     case 29: /* FUN_004a0b30: running until the clock passes start + ms (the ski props' sleep, the spring's jump) */
         if ((int32_t)(p->time_ms - (uint32_t)slot->a) < 0) return F_STOP;
+        break;
+    case 30: case 31:
+        if ((int32_t)(globals_of(p)->cine.clock_ms - (uint32_t)slot->a) < 0) return F_STOP;
         break;
     case 28: { /* META_28Cont_004a09c0: ProposalVecA = from, ProposalVecD = to, [0] = time, then the card type 6 request
         * mode 14 (to the start) on the first frame, mode 15 (on along the way) after, until its mechanics stop
@@ -2962,9 +3098,7 @@ static uint32_t meta_action(run *r, uint32_t i) {
                * clear. Port: a line waits for the one on show (the exe's would leave that speaker waiting for ever) */
         tc_ai_globals *g = p->globals ? p->globals : &p->own_globals;
         if (!g->speech_host) break;
-        if (slot->a > 0 && !p->speaking && !g->speech) {
-            g->speech = p->speaking = (uint32_t)slot->a;
-            g->speaker = p;
+        if (start_speech(g, p, (uint32_t)slot->a)) {
             slot->a = 0;
             return F_STOP;
         }
@@ -3019,7 +3153,7 @@ static uint32_t statement(run *r, uint32_t i, uint32_t *flags) {
     case TC_AI_META: {
         uint32_t f = meta_action(r, i);
         *flags |= f;
-        return f & F_STOP ? i : skip(r, i);
+        return skip(r, i); /* running or done (AI_MetaStart): the slot holds the node it resumes at */
     }
     default:
         (void)eval(r, i);
@@ -3027,7 +3161,10 @@ static uint32_t statement(run *r, uint32_t i, uint32_t *flags) {
     }
 }
 
-/* AI_0048eab0: Proc9's value replaces the result of the statement after the next one. */
+/* AI_0048eab0: Proc9's value replaces the result of the statement after the next one. `Proc9(0)` before an action lets the
+ * script and the behaviour go on while it runs; the value is kept with the action and stands again each time it resumes
+ * (AI_004918b0). Until 2026-12-11 only its first frame had it, and the rest of the behaviour waited for the action: the
+ * Special Edition's guards turn to Ed that way (437 times) while they walk, fly and shoot. */
 static uint32_t proc9_filter(tc_ai_perso *p, uint32_t flags) {
     if (p->g_flags & 0x20) return flags;
     if (!p->g_armed) {
@@ -3040,6 +3177,15 @@ static uint32_t proc9_filter(tc_ai_perso *p, uint32_t flags) {
     return flags;
 }
 
+/* Where the action running in a slot resumes, or `start` when none is. */
+static uint32_t resume(run *r, uint32_t start) {
+    const tc_ai_slot *slot = &r->intel->slots[r->slot];
+    if (slot->node == TC_AI_NONE) return start;
+    r->p->g_flags = slot->proc9, r->p->g_armed = slot->proc9_armed;
+    r->proc9_resumed = true;
+    return slot->node;
+}
+
 /* Runs one script from node pos; returns F_END, F_STOP, F_ABORT or F_RESTART. */
 static uint32_t run_script(run *r, uint32_t pos, bool schedule) {
     tc_ai_perso *p = r->p;
@@ -3049,6 +3195,11 @@ static uint32_t run_script(run *r, uint32_t pos, bool schedule) {
         if (N(r, pos)->type == TC_AI_END) return F_END;
         if (schedule) r->intel->schedule_pos = pos;
         next = statement(r, pos, &flags);
+        /* Port: a resumed action's kept value stands while it runs, not on the frame it ends. Applied there it stopped
+         * the script for good: `Proc9(1)` before a turn (sud0's Suzy) made the turn's end a stop, so the script started
+         * over the next frame and never got past it (2026-12-12, from the user's playtest). */
+        if (r->proc9_resumed && (flags & F_META_DONE)) p->g_flags = 0x20;
+        r->proc9_resumed = false;
         flags = proc9_filter(p, flags);
         if (p->trace) p->trace(p->trace_user, pos, flags);
         if (flags & F_STOP) { /* wins over F_RESTART: a new behaviour then starts next frame (AI_0048eba0) */
@@ -3072,6 +3223,7 @@ static bool run_intel(tc_ai_perso *p, tc_ai_intel *in) {
     int loops;
     r.p = p;
     r.ctx = 0;
+    r.proc9_resumed = false;
     r.intel = in;
     for (loops = 0; loops < 8; loops++) {
         const tc_ai_behaviour *b = &m->behaviours[in->behaviour];
@@ -3079,16 +3231,14 @@ static bool run_intel(tc_ai_perso *p, tc_ai_intel *in) {
         r.meta_ran = false;
         for (k = 0; k < b->script_count; k++) {
             r.slot = 1 + k;
-            f = run_script(&r, in->slots[1 + k].node != TC_AI_NONE ? in->slots[1 + k].node
-                                                                   : m->scripts[b->first_script + k], false);
+            f = run_script(&r, resume(&r, m->scripts[b->first_script + k]), false);
             if (f != F_END) break;
         }
         if (f == F_RESTART) continue;
         if (f == F_STOP || r.meta_ran) return r.meta_ran;
         if (b->schedule < 0) return false;
         r.slot = 0;
-        f = run_script(&r, in->slots[0].node != TC_AI_NONE ? in->slots[0].node
-                           : in->schedule_pos != TC_AI_NONE ? in->schedule_pos : m->scripts[b->schedule], true);
+        f = run_script(&r, resume(&r, in->schedule_pos != TC_AI_NONE ? in->schedule_pos : m->scripts[b->schedule]), true);
         if (f == F_RESTART) continue;
         if (f == F_END) in->schedule_pos = TC_AI_NONE;
         return r.meta_ran;

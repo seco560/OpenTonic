@@ -19,6 +19,7 @@
 #include "tc_hud.h"
 #include "tc_game.h"
 #include "tc_particles.h"
+#include "tc_menu.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -209,6 +210,22 @@ typedef struct tc_viewer_shot {
      * shot began) a glide of its own to the place, as the exe's camera goes there whatever the player does. cock01's
      * SDO_GNPSActive waits for the camera within 0.2 of its place (B15, B16) before it lets Ed go: the player looking
      * round in that shot held Ed for good (the user's recording 2026-11-20_023738). */
+    /* What the cameras the scripts drive ask for this frame (tc_cine.h; tc_viewer_camera.c cine_shot): the shot it
+     * comes to, in the terms above (the fixed shot, or the follow on an axis). */
+    struct tc_viewer_cine_shot {
+        bool on;
+        bool pair;            /* Ed and a second perso, from the side (mode 5); else an eye at a place */
+        bool glides;
+        tc_vec3 place;
+        int32_t target;       /* what it looks at: a perso, 0 Ed */
+        tc_vec3 sig;          /* which direction of the scripts it is */
+    } cine;
+    /* The main camera following somebody else than Ed (cine_shot): whom (0 nobody), the side of him it is on, how far. */
+    int32_t other;
+    tc_vec3 other_dir;
+    float other_distance;
+    tc_vec3 pair_shift;       /* the follow's pivot off Ed towards the other perso (eased) */
+    float pair_blocked;       /* s left of the plain follow, the view from the side having been blocked */
     bool scripts_on;
     tc_vec3 scripts_eye, scripts_from, scripts_place;
     float scripts_t, scripts_time;
@@ -522,6 +539,9 @@ void tc_viewer_toggle_pause(tc_viewer *v);
  * exe's in-game menu does), the camera drifts slowly round Ed, starting from the very view the game was paused on, against the level as the
  * play camera is; closing gives the game and the camera back as they were. Photo mode is tc_viewer_toggle_pause. */
 void tc_viewer_set_game_menu(tc_viewer *v, bool on);
+/* What the inventory shows (tc_menu_set_inventory): the game's save values and powers, the level's name and edition,
+ * Ed's sector's name. inv->valid false without a game or its cast (the pages show no counts). */
+void tc_viewer_inventory(const tc_viewer *v, tc_inventory *inv);
 /* That camera, for a frontend that isn't calling tc_viewer_update (a paused playback, tc_replay_pause). */
 void tc_viewer_paused_look(tc_viewer *v, float dt);
 void tc_viewer_set_light_set(tc_viewer *v, uint32_t n);  /* 1-9: that set, held; ignored past light_set_count */
@@ -626,6 +646,12 @@ bool tc_viewer_hud(tc_viewer *v, float aspect, tc_view_hud *out);
  * frontends keep it across levels: H, the pad's D-pad right); recordings don't carry it. */
 void tc_viewer_set_hud_auto_hide(tc_viewer *v, bool on);
 bool tc_viewer_hud_auto_hide(const tc_viewer *v);
+/* Custom gameplay (tcx.h; the user, 2026-12-12): the best time (ms) of this level's course (the SSX courses' clock,
+ * shown under the run's from the second run on). The app keeps it between plays and hands it in after tc_viewer_init
+ * (0: none yet); a run that beats it (or the first) is taken back once with tc_viewer_take_course_record. Shown only:
+ * recordings don't carry it. */
+void tc_viewer_set_course_record(tc_viewer *v, uint32_t ms);
+bool tc_viewer_take_course_record(tc_viewer *v, uint32_t *ms);
 /* The sliding stages (Totalski, skymap) begin behind "Press 'Jump' to start". Without the HUD nothing shows it, and the
  * driver presses Jump itself (tc_ed_ai.auto_start, a stand-in); with the HUD the skier waits for the player, as in the
  * game. tc_viewer_set_hud turns the wait on (retail levels); a recording keeps it (a replay begins with it off). */

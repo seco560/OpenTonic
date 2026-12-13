@@ -196,6 +196,7 @@ class Sector:
     portals: list = field(default_factory=list)
     floors: list = field(default_factory=list)
     sound_muted: list = field(default_factory=list)  # +0x70: sectors whose objects are not heard from this one (sounds())
+    sound_events: list = field(default_factory=list)  # the SE's +0x80: [(sector left or None: any, event location)]
 
 
 @dataclass(eq=False)
@@ -1544,6 +1545,16 @@ class LevelData:
                 target = index.get(lv.ptr(node))
                 if target is not None and un('i', node, 4)[0] == 0:
                     sec.sound_muted.append(target)
+                node = lv.ptr(node, 8)
+            # the Special Edition's +0x80 {head, tail, n} of {ptr sector, sound event, next, prev, list} (the pointers
+            # point at an entry's sector): its sound events. When the main character goes from sector A into this one
+            # (SCT_fn_vTestChangeSectorWithHistory's crossings, 0x426ff0 -> 0x427050), the events of the entries whose
+            # sector is A or none are sent: the music and ambience themes (docs/SE.md "Music")
+            node, seen = (lv.ptr(data, 0x80) if self.se else None), set()
+            while node is not None and node not in seen and len(seen) < 256:
+                seen.add(node)
+                left = lv.ptr(node)
+                sec.sound_events.append((index.get(left) if left else None, (node[0], node[1] + 4)))
                 node = lv.ptr(node, 8)
             node = lv.ptr(data, 4 + sh)
             while node is not None and len(sec.envs) < 64:

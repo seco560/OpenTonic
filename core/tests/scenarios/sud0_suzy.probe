@@ -1,0 +1,10 @@
+# Suzy at the foot of the Totalski slope greets Ed, holds him while she talks, and lets him go. 2026-12-12: she looped on
+# her greeting for ever (a resumed action's Proc9 value applied on the frame it ends, tc_ai.c run_script), and the game
+# was locked there. Her behaviour 2 waits for a button, behaviour 3 is her talk.
+sud0 power 0x0  run 1
+near HEG_SuzieTotalski 2.5  run 4
+expect HEG_SuzieTotalski b 2 3 she_got_past_her_greeting
+tap action  run 8
+expect HEG_SuzieTotalski b 3 3 she_talks
+run 12
+expect ed b 87 87 ed_is_free_again

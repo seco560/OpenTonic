@@ -245,21 +245,13 @@ static void float_step(tc_cast *c, tc_cast_actor *a, const tc_ai_card *card, con
 /* The ground walkers' wanted motion this frame (DNM_RequestWalk_004ae392, types 0 and 12; type 12's card fields sit 4
  * bytes lower): mode 12's move direction x speed in its axes, mode 0x14's in the world's (turning it), else the
  * animation's own motion (FUN_0042a8d0 pushes it as mode 12). */
-/* Whether the AI asked for this mechanics mode this frame (its request queue, FUN_0047a370). */
-static bool requested(const tc_ai_motion *m, int mode) {
-    uint8_t k;
-    for (k = 0; k < m->mode_count; k++)
-        if (m->modes[k] == mode) return true;
-    return false;
-}
-
 static tc_vec3 ground_wanted(tc_ai_perso *p, const tc_ai_card *card, float dt) {
     const tc_ai_motion *m = &p->motion;
     const tc_ai_state *st = &p->model->states[p->state];
     /* mode 12 moves by the proposal's direction [7..9] and speed [10], which keep their values (dynamics +0x314): set
      * this frame (SetMoveDirection) or earlier, when a script asks for the mode again (SetMechMode12 every frame:
      * carota's spinning carrots, cavedoc's corn). Before 2026-11-17 only the frame of SetMoveDirection moved them. */
-    if ((m->direction_set || requested(m, 12)) && m->mech_mode == 12) {
+    if ((m->direction_set || tc_ai_mode_requested(m, 12)) && m->mech_mode == 12) {
         float speed = clamp_magnitude(m->proposal[10], 0, tc_ai_card_f32(card, card->type == 12 ? 0x10 : 0x14));
         return tc_v3_scale(local_to_global(p->heading, tc_v3(m->proposal[7], m->proposal[8], m->proposal[9])), speed);
     }
@@ -733,6 +725,31 @@ bool tc_cast_mechanics(tc_cast *c, tc_cast_actor *a, float dt) {
     return card_step(c, a, &c->level->cast.cards[ci],
                      k->body && p->state < k->state_count && k->body[p->state] != 0xFFFF ? &k->bodies[k->body[p->state]] : NULL,
                      dt);
+}
+
+/* COND 30 (GAM_ZdxStuff_00420df0): its ZDM zone number `zone` swept from where it stands to `offset` in its axes, against
+ * its sector's persos and world and those of that sector's collide list (GAM_ZdxStuff_00420ea0): whoever is active,
+ * neither side's collide set asked (+0x34, +0x35). Port: the persos' own ZDM zones are not met (00420ff0's lists 1 and
+ * 3), their channels' objects are. */
+bool tc_cast_probe(void *user, const tc_ai_perso *p, int32_t zone, tc_vec3 offset) {
+    tc_cast *c = (tc_cast *)user;
+    const tc_cast_probes *probes;
+    const tc_cast_actor *a;
+    world_view kept;
+    tc_mec_hit hit;
+    bool met;
+    if (!c->world || p->self_id <= 0 || (uint32_t)p->self_id >= c->id_count || c->by_id[p->self_id] < 0 ||
+        (uint32_t)c->by_id[p->self_id] >= c->count)
+        return false;
+    a = &c->actors[c->by_id[p->self_id]];
+    probes = a->entry->probes;
+    if (!probes || zone < 1 || zone > probes->count) return false;
+    kept = see_as(c, a);
+    c->world->self_priority = 0xFF, c->world->self_meets = true;
+    met = tc_mec_sweep(c->world, &probes->zones[zone - 1], p->heading, p->position,
+                       tc_v3_add(p->position, local_to_global(p->heading, offset)), &hit);
+    see_back(c, kept);
+    return met;
 }
 
 void tc_cast_main_mechanics(tc_cast *c, const tc_mec_perso *x, float dt) {

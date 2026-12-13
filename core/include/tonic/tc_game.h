@@ -156,6 +156,8 @@ typedef struct tc_game {
     /* Custom gameplay, not the game's (core/src/custom, tcx.h; NULL: none). Its car takes main's slot while Ed is in it:
      * his AI and mechanics (and the cast, which steps on his clock) hold, and he is drawn at main.rider. */
     struct tcx_play *custom;
+    uint32_t course_record;      /* its course's best time (ms) the app keeps (tc_viewer_set_course_record), 0 none ... */
+    bool course_record_new;      /* ... beaten this run, not yet taken by the app (tc_viewer_take_course_record) */
     tc_result ai_result;         /* making it: TC_OK, or why Ed has no AI, or no cast */
     uint32_t walk_serial;        /* + 1 when a mode zone hands Ed back to walking (the host's ski camera ends) */
 
@@ -175,6 +177,7 @@ typedef struct tc_game {
     tc_sound_source sound_sources[TC_AI_MAX_SOUNDS];
     uint32_t sound_count;
     uint32_t sound_rng;
+    uint16_t sound_sector;       /* the main character's sector at the last tc_game_sector_sounds (TC_SECTOR_NONE: none) */
 
     /* The level's scripted pictures (PROC 210; docs/SE.md "The outro"). A picture holds the game (Ed, the cast, the
      * clock) for its time, as the original's main loop waits on it; port: a fresh Jump, Action or Shoot skips it. */
@@ -246,6 +249,9 @@ void tc_game_carry_fix(const tc_game *g, tc_game_carry *c);
 void tc_game_push_sound(tc_game *g, uint16_t event, const tc_sound_source *s);
 /* The events that play one of their clips at random (.ttlv SPIK): the clip this time, or nothing. After the frame. */
 void tc_game_pick_sounds(tc_game *g);
+/* After the frame: when the main character went into another sector, the sound events of that sector's list for the
+ * one left or for any (.ttlv SSEV: the Special Edition's music and ambiences), flat. */
+void tc_game_sector_sounds(tc_game *g);
 /* No HUD over a covered screen or the loading screen; it comes back, sliding in, with the reveal. */
 bool tc_game_hud_covered(const tc_game *g);
 /* Who the player plays now: the one place the host asks (docs/ARCHITECTURE.md stage 3). The exe's main-character list

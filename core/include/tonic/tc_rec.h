@@ -164,6 +164,7 @@ typedef struct tc_replay_held_view {
     bool has_scripts_eye, has_cam_now; /* the cast's: where its scripts see the camera, the follow's record (cam_now) */
     tc_vec3 scripts_eye;
     float cam_now[8];
+    tc_cine cine;
 } tc_replay_held_view;
 
 typedef struct tc_replay {

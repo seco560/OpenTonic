@@ -171,6 +171,8 @@ int tc_cast_sound_place(const tc_cast *c, const tc_sound_source *s, const tc_sou
  * levels' skier: CAST main_alias, who stands for him in everything but his dsgvars, tc_ai.h alias_dsg). The one test of
  * "his ids" (docs/ARCHITECTURE.md stage 3: until 2026-11-19 each lookup repeated it). */
 bool tc_cast_is_main_id(const tc_cast *c, int32_t id);
+/* The camera the scripts gave the view to (PROC 161), or NULL: the main one's (tc_ai_globals.cine). */
+const tc_cine_camera *tc_cast_shown_camera(const tc_cast *c);
 /* `emitter` as the sources name it: TC_SOUND_EMITTER_MAIN for the main actor under any of his ids. */
 int32_t tc_cast_sound_emitter(const tc_cast *c, int32_t emitter);
 /* True: nobody can ever hear this sound (its emitter is no perso of the level, or a ghost in a level with sectors): not
@@ -216,6 +218,8 @@ void tc_cast_main_mechanics(tc_cast *c, const tc_mec_perso *x, float dt);
  * "Shooting"); with another card, or none, it turns in place as before (port).
  * Returns whether it ran a card type's mechanics. */
 bool tc_cast_mechanics(tc_cast *c, tc_cast_actor *a, float dt);
+/* tc_ai_perso.probe of the cast (user: the tc_cast): COND 30. */
+bool tc_cast_probe(void *user, const tc_ai_perso *p, int32_t zone, tc_vec3 offset);
 /* The perso obstacles (tc_obstacle.h) its actors pose where they are after each step; NULL: none. Poses them now. */
 struct tc_obstacles;
 void tc_cast_set_obstacles(tc_cast *c, struct tc_obstacles *o);

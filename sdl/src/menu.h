@@ -7,11 +7,12 @@
 #include "tonic/tonic.h"
 #include "gpu.h"
 
+#define MENU_MAX_IMAGES 16
 typedef struct menu_screen {
     gpu *g;
     tc_menu *m;                  /* SDL_malloc'd: tc_menu is large */
     SDL_GPUTexture *atlas;
-    SDL_GPUTexture *images[TC_MENU_MAX_LAYERS];
+    SDL_GPUTexture *images[MENU_MAX_IMAGES];  /* menu.ttmn IMGS: the main menu's, the inventory's pictures */
     SDL_GPUTexture *swirl;       /* over a level (the game menu): the swirls' picture, TC_MENU_SWIRL_ALPHA baked in */
     int nav;                     /* the pad's held direction (tc_menu_input + 1, 0 none) and when it repeats */
     float nav_repeat;
@@ -43,6 +44,10 @@ void menu_wheel(menu_screen *s, int rows);
 
 /* ---- saved games: <pref>/Saves/<NAME>.ttsv ---- */
 char *saves_folder(void);
+/* The SSX courses' best times (tc_viewer_set_course_record, custom gameplay): "LEVEL MS" lines in records.txt in the
+ * app's preferences folder. course_record_read: 0 none yet; course_record_write replaces the level's line. */
+uint32_t course_record_read(const char *level);
+void course_record_write(const char *level, uint32_t ms);
 /* The game on show under its name; false: nothing saved. */
 bool saves_write(tc_viewer *v, const char *name);
 /* The game in the file, its level-saved values put in place (tc_save_read); false: unreadable. */

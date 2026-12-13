@@ -22,6 +22,12 @@ static void expect_int(const char *what, long got, long want) {
     failures++;
 }
 
+static void check(bool ok, const char *what) {
+    if (ok) return;
+    printf("  FAIL  %s\n", what);
+    failures++;
+}
+
 static void expect_near(const char *what, float got, float want) {
     if (fabsf(got - want) < 1e-4f) return;
     printf("  FAIL  %s: %.5f, expected %.5f\n", what, got, want);
@@ -328,11 +334,84 @@ static void mixer(void) {
     }
 }
 
+/* The Special Edition's music (docs/SE.md "Music"): carota's sectors' sound events (.ttlv SSEV), none sent at the
+ * start, and the events of the sector entered for the one left (or any) sent on a crossing. */
+static void se_music(const char *dir) {
+    char path[1024];
+    size_t size, ai_size = 0;
+    uint8_t *data, *ai;
+    static tc_level lv;
+    static tc_viewer v;
+    tc_viewer_desc desc;
+    uint32_t i, k, entries = 0, f;
+    uint16_t now;
+    int first_sent = 0;
+    snprintf(path, sizeof(path), "%s/../se/ttlv/carota.ttlv", dir);
+    if (!(data = read_file(path, &size)) || tc_level_load(&lv, data, size) != TC_OK) {
+        printf("  skipped: %s not there\n", path);
+        free(data);
+        return;
+    }
+    free(data);
+    for (i = 0; i < lv.sectors.count; i++) entries += lv.sectors.sectors[i].sound_event_count;
+    expect_int("SE carota: the sectors' sound events (SSEV)", (long)entries, 14);
+    snprintf(path, sizeof(path), "%s/../se/ttlv/carota.ttai", dir);
+    ai = read_file(path, &ai_size);
+    memset(&desc, 0, sizeof(desc));
+    desc.level = &lv;
+    desc.ai_data = ai;
+    desc.ai_size = ai ? ai_size : 0;
+    desc.level_name = "carota";
+    desc.seed = 5;
+    if (tc_viewer_init(&v, &desc) != TC_OK || !v.game) {
+        printf("  FAIL  SE carota: the viewer does not start\n");
+        failures++;
+        free(ai);
+        tc_level_free(&lv);
+        return;
+    }
+    for (f = 0; f < 3; f++) tc_viewer_update(&v, 1.0f / 30);
+    now = tc_game_main(v.game).sector;
+    check(now != TC_SECTOR_NONE && v.game->sound_sector == now, "SE carota: the start sector is taken as the first one");
+    {   /* a crossing into the start sector from each sector its list names: that entry's event, sent flat. Carota's
+         * start sector has none: it borrows the first list there is (the level's own data, put back after) */
+        tc_sector *sec = now < lv.sectors.count ? &lv.sectors.sectors[now] : NULL;
+        uint16_t *own = sec ? sec->sound_events : NULL, own_count = sec ? sec->sound_event_count : 0;
+        for (i = 0; sec && !sec->sound_event_count && i < lv.sectors.count; i++)
+            if (lv.sectors.sectors[i].sound_event_count) {
+                sec->sound_events = lv.sectors.sectors[i].sound_events;
+                sec->sound_event_count = lv.sectors.sectors[i].sound_event_count;
+            }
+        for (k = 0; sec && k < sec->sound_event_count; k++) {
+            uint16_t from = sec->sound_events[2 * k], event = sec->sound_events[2 * k + 1];
+            bool sent = false;
+            v.game->sound_count = 0;
+            v.game->sound_sector = from == TC_SECTOR_NONE ? (uint16_t)(now ? 0 : 1) : from;
+            tc_game_sector_sounds(v.game);
+            for (i = 0; i < v.game->sound_count; i++) sent |= v.game->sounds[i] == event;
+            first_sent += sent;
+        }
+        if (sec && sec->sound_event_count)
+            expect_int("SE carota: a crossing into the start sector sends its list's events", first_sent,
+                       (int)sec->sound_event_count);
+        else
+            printf("  info  SE carota: no sector has sound events\n");
+        if (sec) sec->sound_events = own, sec->sound_event_count = own_count;
+    }
+    v.game->sound_count = 0;
+    tc_game_sector_sounds(v.game);
+    expect_int("SE carota: staying in a sector sends nothing", (long)v.game->sound_count, 0);
+    tc_viewer_free(&v);
+    tc_level_free(&lv);
+    free(ai);
+}
+
 int main(int argc, char **argv) {
     const char *dir = argc > 1 ? argv[1] : "../files/out/ttlv";
     maths();
     mixer();
     level_data(dir);
+    se_music(dir);
     printf(failures ? "FAIL (%d)\n" : "ok\n", failures);
     return failures ? 1 : 0;
 }

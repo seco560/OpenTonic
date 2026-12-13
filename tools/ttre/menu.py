@@ -29,6 +29,14 @@ menu.ttmn (container: chunks.py), chunks:
   LAYR  u16 n, n x { u8 image (IMGS index), u8 flags (+0x22), u8 +0x20, u8 +0x21, f32 rect[4] (+0xC), f32 +0x1C,
         f32 wobble[16] (+0x24 ... +0x60) }: the main menu's backgrounds, back to front
   EFCT  u16 n (4), n x 36 bytes: the texts' effects, as fix.gpt has them
+  INVP  (optional) the inventory's pages (fix.sna's menus Inventor, Inventor2, Inventor_MapSud0; docs/ENGINE.md "The
+        inventory's pages"): u16 n, n x { u8 length, name; u8 n_layers, n_layers x LAYR's record (an IMGS picture; the
+        map's vignette as a still picture over the screen); u8 n_items, n_items x { u16 type (0 a text, 0x201 a value,
+        0x402 a turning object), u8 length, text name (the item's text, or a value's first: '' none), u8 length,
+        second text name (a value's second, '' none), f32 x, y, z } }
+  INVS  (optional) the Special Edition's inventory (its GAMEDATA/INVENTOR: ENGLISH/TEXT.INV, Vignette.cnt's
+        Inventor/inventaire_fond): u8 the background's IMGS picture (0xFF none), u16 n, n x { u16 the string's number,
+        u16 length, text } (the worlds' names 1-11, 50-54 the counts' words, 100-113 the items' descriptions)
   SKIN  (port, optional) u16 n, u8 turns, f32 aspect (a picture's width / height), n x { u8 length, id (its folder
         under Skins, "" Ed's own), u8 length, name, turns x f32 uv[4] (u0, v0 top, u1, v1, as the glyphs') }: Ed's
         skins for CUSTOMIZATION, each turning (tools/ttre/skins.py previews, packed into the atlas)
@@ -41,10 +49,13 @@ from . import chunks, hud, level, skins, sna, speech
 
 LEVELS = hud.LEVELS
 GAMEDATA = hud.GAMEDATA
+SE_GAMEDATA = 'files/sources/se/GAMEDATA'  # the Special Edition's extracted disc (tools/ttre/se.py ROOT)
 MENUS = 0x0C               # fix.gpt: 100 menu pointers (DAT_0093e460)
 EFFECTS = 0x220            # fix.gpt: the texts' effects (DAT_0051b8c0), 4 x 0x24
 MAIN_MENU = 'StartUp'
-FONTS = ('TitleEd', 'FontPC')  # the menus' title font and their choices' (FontEd: no menu text uses it)
+FONTS = ('TitleEd', 'FontPC', 'FontLips', 'FontFix3D', 'FontEd')  # the title font, the choices'; the inventory's
+# names and numbers (FontLips), its icons (FontFix3D: the spade, the bee, Doc's objects) and Ed's head on the map (FontEd)
+INVENTORY = ('Inventor', 'Inventor2', 'Inventor_MapSud0')  # the pages in the exe's order (GAM_00412e60)
 
 chunks.KINDS.setdefault('menu', (('menu',), ()))
 
@@ -58,6 +69,122 @@ def _menus(lv):
         if m:
             out[m[0].data[m[1]:m[1] + 0x34].split(b'\0')[0].decode('latin-1')] = m
     return out
+
+
+def _layer(lv, un, be, images, log):
+    """A background record as LAYR's, adding its picture to `images`; None when it has none. Kind 0: a texture of
+    Textures.cnt over the rect; kind 1: a vignette of Vignette.cnt (+4 -> its file name), still, over the screen."""
+    kind, = un('i', be, 0)
+    if kind == 1:
+        nm = lv.ptr(be, 4)
+        if not nm:
+            return None
+        tname = nm[0].data[nm[1]:nm[1] + 0x100].split(b'\0')[0].decode('latin-1')
+        flags, b20, b21, rect, f1c, wob = 0, 0, 0, (0.0, 1.0, 0.0, 1.0), 0.0, (0.0,) * 16
+    else:
+        tx = lv.ptr(be, 8)
+        if kind != 0 or not tx:
+            return None
+        raw = tx[0].data[tx[1]:tx[1] + 0x200]
+        i = raw.find(b'MENU\\')
+        if i < 0:
+            return None
+        tname = raw[i:].split(b'\0')[0].decode('latin-1')
+        b20, b21, flags = un('3B', be, 0x20)
+        rect, f1c, wob = un('4f', be, 0xC), un('f', be, 0x1C)[0], un('16f', be, 0x24)
+    if tname not in [x[0] for x in images]:
+        try:
+            w, h, px = speech._texture(tname.replace('\\', '/')) if kind == 0 else _vignette(tname)
+        except KeyError:
+            log(f'   background {tname}: not found (left out)')
+            return None
+        images.append((tname, w, h, bytes(px)))
+    img = [x[0] for x in images].index(tname)
+    return struct.pack('<4B4ff16f', img, flags, b20, b21, *rect, f1c, *wob)
+
+
+def _vignette(name):
+    """(width, height, rgba) of a picture in Vignette.cnt, by its file name (case and extension ignored)."""
+    from . import cnt, gf
+    c = cnt.Cnt(f'{GAMEDATA}/Vignette.cnt')
+    want = os.path.splitext(name.lower())[0]
+    for e in c.entries:
+        if os.path.splitext(e.path.replace('\\', '/').lower())[0] == want:
+            return gf.decode(c.read(e))
+    raise KeyError(name)
+
+
+def _inventory(lv, data, menus, images, log):
+    """INVP: the inventory's pages as fix.sna lays them out (docs/ENGINE.md "The inventory's pages")."""
+    un = data.un
+    table = hud.texts()
+    def name(t):
+        return table[t][0] if 0 <= t < len(table) else ''
+    out = []
+    for page in INVENTORY:
+        m = menus.get(page)
+        if not m:
+            log(f'   inventory: no menu {page} (left out)')
+            return b''
+        n, = un('i', m, 0x100)
+        bl = lv.ptr(m, 0x104)
+        layers = [x for x in (_layer(lv, un, lv.ptr(bl, 4 * k), images, log) for k in range(n if bl else 0)) if x]
+        items = []
+        for k in range(un('B', m, 0x34)[0]):
+            it = lv.ptr(m, 0x38 + 4 * k)
+            if not it:
+                continue
+            kind, = un('i', it, 4)
+            xyz = un('3f', it, 0xC)
+            first = second = ''
+            if kind in (0, 1):
+                first = name(un('I', it, 0)[0])
+            elif kind == 0x201:
+                rec = lv.ptr(it, 0)
+                if rec:
+                    a, = un('i', rec, 0)
+                    b, = un('i', rec, 8)
+                    first, second = name(a), name(b) if b >= 0 else ''
+            elif kind != 0x402:
+                continue
+            items.append(struct.pack('<H', kind) + _name(first) + _name(second) + struct.pack('<3f', *xyz))
+        out.append(_name(page) + struct.pack('<B', len(layers)) + b''.join(layers) +
+                   struct.pack('<B', len(items)) + b''.join(items))
+        log(f'   inventory page {page}: {len(layers)} pictures, {len(items)} items')
+    return struct.pack('<H', len(out)) + b''.join(out)
+
+
+def _se_inventory(images, log):
+    """INVS: the Special Edition's inventory texts and background, b'' without its disc."""
+    import re
+    from . import cnt, gf
+    text = sna.find_file(os.path.join(SE_GAMEDATA, 'INVENTOR', 'ENGLISH', 'TEXT.INV'))
+    if not os.path.isfile(text):
+        log('   Special Edition inventory: no GAMEDATA/INVENTOR (left out)')
+        return b''
+    with open(text, 'rb') as f:
+        raw = f.read().decode('latin-1')
+    strings = [(int(n), t) for n, t in re.findall(r'AddString\(\s*(\d+)\s*,\s*"([^"]*)"\)', raw)]
+    image = 0xFF
+    vig = sna.find_file(os.path.join(SE_GAMEDATA, 'Vignette.cnt'))
+    if os.path.isfile(vig):
+        c = cnt.Cnt(vig)
+        for e in c.entries:
+            if e.path.replace('\\', '/').lower() == 'inventor/inventaire_fond.gf':
+                w, h, px = gf.decode(c.read(e))
+                images.append(('SE/Inventor/inventaire_fond', w, h, bytes(px)))
+                image = len(images) - 1
+    log(f'   Special Edition inventory: {len(strings)} texts, background {"found" if image != 0xFF else "missing"}')
+    body = struct.pack('<BH', image, len(strings))
+    for n, t in strings:
+        b = t.encode('latin-1')
+        body += struct.pack('<HH', n, len(b)) + b
+    return body
+
+
+def _name(s):
+    b = s.encode('latin-1')
+    return struct.pack('<B', len(b)) + b
 
 
 def _font_glyphs(lv, data, rec, textures, atlas):
@@ -157,6 +284,8 @@ def build(levels_dir=LEVELS, gamedata=GAMEDATA, log=print, texture_dir=None):
         layers.append(struct.pack('<4B4ff16f', img, flags, b20, b21, *un('4f', be, 0xC), un('f', be, 0x1C)[0],
                                   *un('16f', be, 0x24)))
         log(f'   background {k}: {tname} flags {flags:#x}')
+    pages = _inventory(lv, data, menus, images, log)
+    se_inventory = _se_inventory(images, log)
     imgs = struct.pack('<H', len(images))
     for name, w, h, px in images:
         nb = name.encode('latin-1')
@@ -167,6 +296,10 @@ def build(levels_dir=LEVELS, gamedata=GAMEDATA, log=print, texture_dir=None):
     log(f'   atlas {atlas.width} x {height}, {len(atlas.cells)} cells; {len(images)} pictures, {len(layers)} layers')
     out = [('ATLS', struct.pack('<HH', atlas.width, height) + bytes(pixels)), ('FONT', font), ('NTXT', ntxt),
            ('IMGS', imgs), ('LAYR', layr), ('EFCT', efct)]
+    if pages:
+        out.append(('INVP', pages))
+    if se_inventory:
+        out.append(('INVS', se_inventory))
     if skin_cells:
         body = struct.pack('<HBf', len(skin_cells), skins.PREVIEW_TURNS, skins.PREVIEW_W / skins.PREVIEW_H)
         for skin, title, cells in skin_cells:

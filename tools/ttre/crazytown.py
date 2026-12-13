@@ -64,17 +64,19 @@ KEYED = {'vg_arbregeoNZ', 'vg_buissongeoNZ', 'vg_buissongeo02NZ', 'rendu6_NZ', '
 
 GRID = 2.5             # the height field's spacing
 EXTENT = 182.0         # it covers [-EXTENT, EXTENT]^2 (past the old quarter and Crazy City's districts, crazycity.py)
-SOLID_RADIUS = 105.0
 CLIFF_SETBACK = 4.2    # the cliffs rise this far behind their upright foot (cliff_foot): no ground cell in front of it
-                       # (2.5 x 2.5, so up to 3.6 across) reaches the rise   # ground beyond this is out of reach: drawn, not collided with
-SUN = (lambda v: tuple(x / math.sqrt(sum(c * c for c in v)) for x in v))((-0.42, -0.62, 0.26))  # low: the dusk
+                       # (2.5 x 2.5, so up to 3.6 across) reaches the rise
+SUN = (lambda v: tuple(x / math.sqrt(sum(c * c for c in v)) for x in v))((-0.42, -0.62, 0.42))  # low: the dusk
 # The dusk (2026-11-16, the user: the first light was "harsh and dodgy"): a violet sky's light from above, a dim warm
 # sun low in the south-west wrapped round the faces (no hard edge between a lit wall and the next), the ground's
 # shadow at the foot of everything, lanterns and windows in warm pools, the old quarter's covered alley in the dark;
 # a violet haze (LEVL's fog) over the distance, the sky's dome left out of it.
-SKY_UP, SKY_DOWN = (0.45, 0.42, 0.68), (0.24, 0.19, 0.29)
-SUN_RGB = (0.92, 0.56, 0.34)
-FOG = (22.0, 210.0, (0.30, 0.23, 0.38))  # near, far, colour (LEVL)
+# 2026-12-12 (the user: "a bit too moody"): a brighter, earlier evening: more sky light, a warmer and higher sun, the haze
+# lighter and further out. Was SKY (0.45, 0.42, 0.68) / (0.24, 0.19, 0.29), SUN_RGB (0.92, 0.56, 0.34), sun z 0.26,
+# FOG (22, 210, (0.30, 0.23, 0.38)).
+SKY_UP, SKY_DOWN = (0.64, 0.62, 0.80), (0.38, 0.33, 0.40)
+SUN_RGB = (1.0, 0.74, 0.50)
+FOG = (40.0, 330.0, (0.50, 0.44, 0.56))  # near, far, colour (LEVL)
 MAX_LIGHT = 1.9
 WATER_Z = -0.35        # the river's surface; its bed is at -1 (Ed wades)
 WATER_SCROLL = (0.04, 0.015)  # UV per second
@@ -209,13 +211,20 @@ class Land:
         # past the cliff ring, a bank round it a little over its nearest floor, fading into the rock: its edge is a
         # slope up, not a drop into a trench between it and the rock
         bank = (1.0 - smoothstep(6.0, 9.0, out)) * smoothstep(rim, rim + 3.0, r)
-        return h + (max(h, district.near_floor(x, y) + 1.0) - h) * bank
+        h += (max(h, district.near_floor(x, y) + 1.0) - h) * bank
+        return outer(x, y, cc.flatten(x, y, h))
 
     def normal(self, x, y):
         e = 0.5
         dx = self.height(x + e, y) - self.height(x - e, y)
         dy = self.height(x, y + e) - self.height(x, y - e)
         return norm((-dx, -dy, 2 * e))
+
+
+def outer(x, y, h):
+    """The plateau rises to a ridge along the world's edge (2026-12-12: the plateau, solid now, ended in a drop)."""
+    edge = max(abs(x), abs(y))
+    return h + 16.0 * smoothstep(EXTENT - 22.0, EXTENT - 6.0, edge)
 
 
 def polyline_distance(p, line):
@@ -358,8 +367,9 @@ def ground(b, land, paths):
                 uv = [(dot(p, t) / tile, -p[2] / tile) for p in pts]
             else:
                 uv = [(p[0] / tile, -p[1] / tile) for p in pts]
-            # the districts have their own floors; the land round them is solid as far as their banks reach
-            solid = cc.outside(x, y) > 0.5 and (math.hypot(x, y) < SOLID_RADIUS or cc.new_outside(x, y) < 14.0)
+            # the districts have their own floors; the land round them is solid everywhere. Until 2026-12-12 only within
+            # 105 of the middle or 14 of a district: the plateau between the neighbourhoods let Ed fall through (the user)
+            solid = cc.outside(x, y) > 0.5
             for a, c, d in ((0, 1, 2), (0, 2, 3)):
                 b.tri(key, (pts[a], pts[c], pts[d]), (uv[a], uv[c], uv[d]), (nrm[a], nrm[c], nrm[d]), solid=solid)
 
@@ -405,7 +415,7 @@ def sky(b):
     def tint(e):  # the dusk: the glow kept low down, the red above turning violet and dark towards the top
         t = smoothstep(0.0, math.radians(70), e)
         # a level's light, not SKY_ALPHA: an import draws in the port's lighting, which leaves a sky's untinted
-        return ig.baked_light(tuple(lo + (hi - lo) * t for lo, hi in zip((0.72, 0.5, 0.66), (0.22, 0.2, 0.5))))
+        return ig.baked_light(tuple(lo + (hi - lo) * t for lo, hi in zip((0.92, 0.70, 0.74), (0.40, 0.40, 0.70))))
     radius, sun = 700.0, math.atan2(SUN[1], SUN[0])
     rows = [math.radians(e) for e in (-40, -5, 0, 8, 18, 30, 45, 62, 78, 90)]
     cols = 32
@@ -424,7 +434,7 @@ def sky(b):
 def mountains(b):
     """The snowy peaks (rendu6_NZ) in a ring far behind the cliffs."""
     key = b.tex('rendu6_NZ', ig.WRAP_U)
-    lit = ig.baked_light((0.5, 0.44, 0.68))  # in the dusk's shade, under its haze
+    lit = ig.baked_light((0.66, 0.60, 0.78))  # in the evening's shade, under its haze
     n, radius, z0, z1 = 12, 200.0, 16.0, 86.0
     for k in range(n):
         a0, a1 = 2 * math.pi * k / n + 0.2, 2 * math.pi * (k + 1) / n + 0.2
@@ -624,6 +634,38 @@ def spiral_square(b, land, centre, radius=7.5):
                 b.tri(key, (p0, p2, p3), (t0, t2, t3), solid=False)
 
 
+def cd_mesh(b, mid, side, up, radius, thick=0.12, n=48):
+    """A giant compact disc (2026-12-12: the Special Edition's picture was 64 x 64 and keyed on black, so it came out
+    blurred, ragged at the edge and holed in its dark parts on one flat polygon): a 512 picture painted here
+    (crazypaint.cd), a round mesh with its real hole, both faces (the back one mirrored), a thin silver edge round the
+    outside and the hole. `side` and `up` span its face, its front faces side x up."""
+    face = cq.own(b, 'cc_cd', cq.crazypaint.cd, 0)
+    edge = cq.own(b, 'cc_cdedge', lambda: cq.crazypaint.solid((215, 218, 226)), 0)
+    front = norm(cross(side, up))
+    hole = 0.125 * radius
+    lit = [ig.baked_light(tuple(min(MAX_LIGHT, 0.3 + c) for c in light(nf, mid))) for nf in (front, mul(front, -1.0))]
+
+    def at(a, r, s):
+        return add(add(mid, mul(front, s * thick / 2)), add(mul(side, r * math.cos(a)), mul(up, r * math.sin(a))))
+
+    def uv(a, r, mirror):
+        u = 0.5 + 0.5 * r / radius * math.cos(a)
+        return (1.0 - u if mirror else u, 0.5 - 0.5 * r / radius * math.sin(a))
+    for k in range(n):
+        a0, a1 = 2 * math.pi * k / n, 2 * math.pi * (k + 1) / n
+        for s, mirror, li in ((1, False, lit[0]), (-1, True, lit[1])):
+            quad = [(a0, radius), (a1, radius), (a1, hole), (a0, hole)]
+            if s < 0:
+                quad.reverse()
+            pts = [at(a, r, s) for a, r in quad]
+            uvs = [uv(a, r, mirror) for a, r in quad]
+            for t in ((0, 1, 2), (0, 2, 3)):
+                b.tri(face, tuple(pts[i] for i in t), tuple(uvs[i] for i in t), lit=li, solid=True)
+        # the outside edge, facing out; the hole's, facing in
+        b.face(edge, [at(a0, radius, -1), at(a1, radius, -1), at(a1, radius, 1), at(a0, radius, 1)], (1.0, 1.0))
+        b.face(edge, [at(a1, hole, -1), at(a0, hole, -1), at(a0, hole, 1), at(a1, hole, 1)], (1.0, 1.0))
+
+
 def cd(b, land, centre, look):
     """A giant CD stood on its edge in a stone block, leaning back, on its spiral square."""
     spiral_square(b, land, centre)
@@ -632,11 +674,7 @@ def cd(b, land, centre, look):
     z0 = land.height(*centre)
     back = math.radians(12)
     up = add(mul((0, 0, 1), math.cos(back)), mul(f, -math.sin(back)))
-    mid = add((centre[0], centre[1], z0), mul(up, 3.7))
-    pts = [add(mid, add(mul(side, 4.0 * math.cos(2 * math.pi * k / 24)), mul(up, 4.0 * math.sin(2 * math.pi * k / 24))))
-           for k in range(24)]
-    b.face(b.tex('xx_cd_NZ', 0), pts, fit=True)
-    b.face(b.tex('xx_cd_NZ', 0), list(reversed(pts)), fit=True)
+    cd_mesh(b, add((centre[0], centre[1], z0), mul(up, 3.7)), side, up, 4.0)
     angle = facing(centre, look)
     b.prism(rect(centre, 3.2, 1.6, angle, z0 - 0.5), rect(centre, 3.2, 1.6, angle, z0 + 0.7), b.tex('pr_dalfou4'),
             cap=b.tex('pr_dalfou3'), size=(2.0, 2.0))

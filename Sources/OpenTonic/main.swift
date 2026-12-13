@@ -199,6 +199,7 @@ final class GameView: MTKView {
     var onPlaybackPause: (() -> Void)?
     /// Esc (and the pad's Start, through the renderer): the game menu.
     var onEscape: (() -> Void)?
+    var onInventory: (() -> Void)?
     private var inPlayback: Bool { renderer?.playback != nil }
     private var playbackPaused: Bool { renderer?.playback?.paused == true }
 
@@ -290,7 +291,7 @@ final class GameView: MTKView {
     }
 
     override func keyDown(with event: NSEvent) {
-        if inPlayback, event.keyCode != 46, event.keyCode != 122 {  // M mutes and F1 shows the controls, as everywhere
+        if inPlayback, event.keyCode != 46, event.keyCode != 111 {  // M mutes and F12 shows the controls, as everywhere
             if event.keyCode == 53 {  // Esc
                 if !event.isARepeat { onPlaybackBack?() }
             } else if event.keyCode == 35 {  // P
@@ -312,8 +313,12 @@ final class GameView: MTKView {
             if !event.isARepeat, Recording.shared.mark() { updateTitle() }
             return
         }
-        if event.keyCode == 122 {  // F1: the controls (as Cmd-/ and the SDL build's F1)
+        if event.keyCode == 111 {  // F12: the controls (as Cmd-/ and the SDL build's F12)
             if !event.isARepeat { NSApp.sendAction(#selector(AppDelegate.showControls), to: nil, from: self) }
+            return
+        }
+        if event.keyCode == 122 {  // F1: the inventory (the retail exe's key; tc_menu.h TC_MS_INVENTORY)
+            if !event.isARepeat { onInventory?() }
             return
         }
         if event.keyCode == 46, !event.isARepeat {  // M: mute/unmute music and sound effects
@@ -613,10 +618,12 @@ final class GameView: MTKView {
     }
 
     /// Esc, the pad's Start in a level: the game menu over it (the game holds, the camera drifts round Ed: tc_viewer.h
-    /// tc_viewer_set_game_menu). In photo mode Esc leaves photo mode instead.
-    func openGameMenu() {
+    /// tc_viewer_set_game_menu). In photo mode Esc leaves photo mode instead. inventory: F1, the pad's Select: the
+    /// inventory instead (its pages over the held game, the level's edition's own; Esc back to the game).
+    func openGameMenu(inventory: Bool = false) {
         guard gameMenu == nil, playback == nil, let view = gameView, let v = renderer?.viewer?.raw else { return }
         if v.pointee.paused && !v.pointee.game_menu {  // photo mode: back to the game
+            if inventory { return }
             tc_viewer_toggle_pause(v)
             view.setCaptured(true)
             view.updateTitle()
@@ -632,7 +639,13 @@ final class GameView: MTKView {
         }
         view.setCaptured(false)
         tc_viewer_set_game_menu(v, true)
-        menu.show(TC_MS_GAME)
+        if inventory {
+            var inv = tc_inventory()
+            tc_viewer_inventory(v, &inv)
+            menu.showInventory(inv)
+        } else {
+            menu.show(TC_MS_GAME)
+        }
         menu.onCommand = { [weak self] command, _, _ in self?.gameMenuCommand(command) }
         view.addSubview(menu)
         window.makeFirstResponder(menu)
@@ -888,7 +901,7 @@ final class GameView: MTKView {
         picker.relayout(size: scroll.contentView.bounds.size)
         let help = NSButton(title: "Controls", target: self, action: #selector(showControls))
         help.bezelStyle = .rounded
-        help.toolTip = "Keyboard and mouse controls (F1, Cmd-/)"
+        help.toolTip = "Keyboard and mouse controls (F12, Cmd-/)"
         help.sizeToFit()
         help.frame.origin = NSPoint(x: container.bounds.width - help.frame.width - 16, y: container.bounds.height - help.frame.height - 12)
         help.autoresizingMask = [.minXMargin, .minYMargin]
@@ -991,7 +1004,7 @@ final class GameView: MTKView {
             + "Gamepad: left stick moves Ed (push further to run) or flies, right stick turns the camera round him "
             + "(L2 recentres it, Triangle / Y close-up, L3 first person), R3 (click) free-fly / play. Cross / A jump, Square / X action, Circle / B shoot, "
             + "R1 lateral (free-fly: up), L1 free-fly down, R2 fly faster, D-pad up / down camera distance or fly speed, "
-            + "Start the game menu, Select / Options these controls; the debug menu is F4 on the keyboard. Menus: arrows and "
+            + "Start the game menu, Select / Options the inventory (F1; Select again turns its page); the debug menu is F4 on the keyboard. Menus: arrows and "
             + "Return, Esc back, Cross / Circle / Triangle. Tonic Viewer: Cmd-L back to the levels grid, from it the main menu "
             + "(Esc too)."
         alert.accessoryView = ControlsView(frame: .zero)
@@ -1035,9 +1048,9 @@ final class GameView: MTKView {
         gameView?.setCaptured(false)
         Sfx.shared.stopAll()
         // Sound effects and the user-edited music table out/audio/music.tsv live next to out/ttlv; the Special Edition's
-        // levels (out/se/ttlv) have none of their own and use those (their names are the retail levels').
+        // levels (out/se/ttlv) use those too (their own sounds are rows of the same table; their music, the retail levels').
         let audio = levelFolder.deletingLastPathComponent().appendingPathComponent("audio")
-        Sfx.shared.load(audioDir: audio)
+        Sfx.shared.load(audioDir: audio, specialEdition: url.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent == "se")
         Music.shared.play(level: url.deletingPathExtension().lastPathComponent, audioDir: audio)
         let view = GameView(frame: window.contentLayoutRect, device: MTLCreateSystemDefaultDevice())
         do {
@@ -1055,6 +1068,7 @@ final class GameView: MTKView {
             r.onPicture = { [weak view] in view?.showPicture($0) }
             r.onPendingLevel = { [weak self] in self?.openPortalLevel($0) }
             view.onEscape = { [weak self] in self?.openGameMenu() }
+            view.onInventory = { [weak self] in self?.openGameMenu(inventory: true) }
             r.onGamepad = { [weak self, weak view] command in
                 if self?.playback != nil {  // Start: back to the list, Cross: pause; the others are the recording's
                     if command == .levelSelect { self?.backToReplays("back to the list") }
@@ -1065,7 +1079,7 @@ final class GameView: MTKView {
                 case .mark:
                     if Recording.shared.mark() { view?.updateTitle() }
                 case .levelSelect: self?.openGameMenu()
-                case .controls: self?.showControls()
+                case .controls: self?.openGameMenu(inventory: true)  // Select: the inventory
                 case .togglePlay:
                     if let v = view?.renderer?.viewer?.raw {
                         tc_viewer_toggle_play(v)

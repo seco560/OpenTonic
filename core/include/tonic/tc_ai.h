@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include "tc_math.h"
 #include "tc_level.h"
+#include "tc_cine.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -111,7 +112,8 @@ enum {
     TC_AI_POP_WAIT,        /* wait b ms (META_29) */
     TC_AI_POP_TELEPORT,    /* the player to v (PROC_8); kind 1: and facing the heading in c (f32 bits) */
     TC_AI_POP_CAMERA,      /* the camera to v (PROC_8) */
-    TC_AI_POP_LEVEL        /* change level to names[b]; c != NONE: arrive at place names[c], camera at names[a] (PROC_29) */
+    TC_AI_POP_LEVEL,       /* change level to names[b]; c != NONE: arrive at place names[c], camera at names[a] (PROC_29) */
+    TC_AI_POP_AIM          /* port: the player's next ski take-off lands on v, topping out (f32 bits of c) above (tc_mec_ski_aim) */
 };
 typedef struct tc_ai_portal_op { uint8_t op, kind; uint16_t a; uint32_t b, c; tc_vec3 v; } tc_ai_portal_op;
 /* ZONE: a zone primitive in the zone perso's axes (ZDD; COND_13): kind 7 sphere (a centre, b.x radius), 8 box (a min, b max). */
@@ -168,7 +170,8 @@ typedef struct tc_ai_sound { uint16_t frame, event; uint8_t first, period; } tc_
 typedef struct tc_ai_mech_event { uint16_t frame, mode; uint8_t first, period; } tc_ai_mech_event;
 #define TC_AI_MAX_STATE_EVENTS 32 /* counters kept per playing state; events beyond fire every time */
 #define TC_AI_MAX_SOUNDS 16
-#define TC_AI_VOICE_STOP 8191u /* a sound event of the host's: the voice playing stops (a line dismissed); voices are 8192 on */
+#define TC_AI_VOICE_STOP 8191u /* a sound event of the host's: the voice playing stops (a line dismissed); voices are 8192 on,
+                                  * the Special Edition's events 24576 on */
 /* The footstep switch (Bnk_0 event 49, id 0x390000) and the step sounds by floor sound type v (1..23): the sound events
  * the core reports for them are TC_AI_STEP_SOUND + v (tools/ttre/sfx.py writes those rows into events.tsv). */
 #define TC_AI_FOOTSTEP_EVENT 49
@@ -322,6 +325,7 @@ typedef struct tc_ai_motion {
 
 typedef struct tc_ai_slot { /* a meta-action in progress */
     uint32_t node;
+    uint8_t proc9, proc9_armed;  /* Proc9's value over it, as it stood when it started (+0x4F, +0x4E) */
     int32_t a, b;
     float v[7];                  /* the arguments it evaluated at its start (META_2Etc_0048f4c0: MoveLift's from, to, time) */
 } tc_ai_slot;
@@ -420,6 +424,7 @@ typedef struct tc_ai_globals {
     int32_t cam_target;
     float cam_focal;
     uint32_t cam_serial;
+    tc_cine cine;                /* the cameras the scripts drive directly: ChangeCamera, SetPosition, modes 3 and 5 */
     /* The main character (the exe's main-character list, DAT_008c1720: one perso), as PROC 4 Proc_SetMainActor sets it:
      * a perso id, 0 = the level's main actor (Ed). The chameleons (docs/ENGINE.md "The chameleons") take it: the tomato
      * in sud0's marsh, the crates, rocks and mines; MainActor (KW 5), MainActorWithin and the activity radii measure from
@@ -595,6 +600,7 @@ struct tc_ai_perso {
     void *find_user;
     int32_t main_actor;          /* KW_5 (the main actor) as a perso id: 0 = this perso is it (Ed) */
     int32_t world_id;            /* KW_6 (World: the level's world perso) as a perso id, 0 none (tc_cast_data.world) */
+    tc_cine_camera camera;       /* this perso is a camera of the level (is_camera), and how the scripts left it */
     int32_t self_id;             /* this perso's id (0: unknown): a perso stored in a dsgvar is kept as its id, so
                                     "Me" written into another perso's dsgvar names the writer there */
     float main_distance2;        /* host-fed: squared distance from this perso's origin to the main actor's
@@ -615,6 +621,9 @@ struct tc_ai_perso {
     tc_ai_list lists[TC_AI_MAX_LISTS];
     tc_ai_perso *(*each)(void *user, uint32_t k);
     tc_ai_perso *(*spawn)(void *user, int32_t template_id, const tc_ai_perso *by, tc_vec3 launch);
+    /* COND 30: whether the perso's ZDM zone (from 1) meets anything on its way to an offset in the perso's axes (NULL:
+     * no: the main actor's, whose retail scripts ask it 36 times: not modelled yet) */
+    bool (*probe)(void *user, const tc_ai_perso *p, int32_t zone, tc_vec3 offset);
     /* The std game's activity (host-run, GAM_00428070 / GAM_PersoFrame_0042b520): the AI runs while active and the main
      * actor is within the radius (radius2 < 0: always); the animation plays with run_mechanics or run_animation. PROC 5
      * / 6 (de)activate, PROC 17-22 set the rest, PROC 257 takes the perso out: inactive, then dead (PROC 5 cannot wake
@@ -676,6 +685,8 @@ void tc_ai_force_behaviour(tc_ai_perso *p, uint16_t behaviour);
 /* The same for the reflex (PROC_238); reflex = index among the reflexes. */
 /* The line is over (GAM_004182c0): its speaker's meta-action goes on. */
 void tc_ai_speech_end(tc_ai_globals *g);
+/* Whether the AI asked for this mechanics mode this frame (its request queue, FUN_0047a370). */
+bool tc_ai_mode_requested(const tc_ai_motion *m, int mode);
 /* GAM_00437260: this perso into a state, as the scripts' ChangeState: false when it may not. */
 bool tc_ai_set_state(tc_ai_perso *p, uint32_t state);
 void tc_ai_force_reflex(tc_ai_perso *p, uint16_t reflex);

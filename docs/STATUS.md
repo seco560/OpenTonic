@@ -1,6 +1,7 @@
 # Status: one row per system
 
-Written 2026-11-11. Retail only (the Special Edition is parked). For how the parts fit together: docs/OVERVIEW.md.
+Written 2026-11-11. Retail only (the Special Edition, taken up again on 2026-12-11: docs/SE.md, and what is open in
+docs/BUGS.md "Special Edition scripts, open"). For how the parts fit together: docs/OVERVIEW.md.
 
 **How to read it.**
 - **Built:** the code is there and the headless checks run it.
@@ -51,7 +52,7 @@ Edition's sectors).
 | Ski physics against walls (second pass, 2026-10-31) | checked headless (skicheck); no remark from the user since |
 | How the cast moves (2026-11-06: walking to points, turning, lobbed and homing things) | headless: more characters move and turn than before (movecheck). Which of it the user has seen is not known |
 | Powers as real state (2026-11-11) | they start all on, so nothing should look different, and the user's test said "basically nothing has changed". A game with a power missing has never been seen in the app |
-| The debug menu (2026-11-11, F4, keyboard only; docs/ENGINE.md "The debug menu") | built the same day, checked headless (debugcheck: power 7 off, reload, the river wall then stands). Never seen in the app; needs a reinstall (it also makes the survey the menu shows). The SDL build's part is type-checked only |
+| The debug menu (2026-11-11, F4, keyboard only; docs/ENGINE.md "The debug menu") | built the same day, checked headless (debugcheck: power 7 off, reload, the river wall then stands). 2026-12-11: every save value named, actions to complete Doc's things and fill the tings and spades. Never seen in the app; needs a reinstall (it also makes the survey the menu shows). The SDL build's part is type-checked only |
 | Powers, lives and save values kept through a portal | checked headless (replaycheck) |
 | Moving sectors, sud0's river wall (2026-11-11) | with all powers on Suzy drops the wall at the level's start, so the way is open as before; the user reported nothing wrong. The wall standing has never been seen. Not done: the characters inside a moved sector do not move with it; the turning sense is not verified |
 
@@ -63,6 +64,7 @@ These are not bugs: they are parts of the game that are faked or missing.
 |---|---|
 | Story progress | a level from the level select: powers all on, removals under a story test turned into frozen props at export, the removal guard's props, four of sud0's five gates left out at export. NEW GAME and what follows from it (its saves, its portals' levels; tc_ai_globals.real_story, the user's choice 2026-11-21): no props, the removals as the scripts make them; the gates are still left out (the export) |
 | Inventory | real since 2026-11-12 (docs/ENGINE.md "The HUD"): pickups count on the save values, Ed's shots take bees, and he starts with none |
+| The inventory screen (2026-12-11, F1 / the pad's Select; docs/ENGINE.md "The inventory") | built: the exe's three retail pages (Doc's things, the levels' tings and spades, the map with Ed's head in sud0) from fix.sna, a 2D port of the Special Edition's from its texts. Checked headless (menucheck, pictures from the core's quads); not seen in the app. The controls moved to F12 |
 | Saving | 2026-11-15 (docs/ENGINE.md "Saved games"): one file per game, saved on arrival, SaveGame, save points, the way to the menu, quitting; loads into the level with the progress, checkpoint and level-saved values. Checked headless (menucheck); not seen in the app |
 | Main menu | 2026-11-15 (docs/ENGINE.md "The menus"): the original's fonts, backgrounds and layout, our organisation; checked headless (menucheck, pictures); not seen in the app. EdMenu persos, credits, in-game menu not done |
 | What the powers 7, 8, 0x70, 0x100 and 0x200 are | not read (0x80 is flying) |

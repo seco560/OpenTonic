@@ -211,6 +211,14 @@ static bool portal_op(tc_ed_ai *e, const tc_ai_portal *g, const tc_ai_portal_op 
         break;
     }
     case TC_AI_POP_CAMERA: e->events.camera_set = true; e->events.camera = o->v; break;
+    case TC_AI_POP_AIM: { /* a spring star: its take-off follows within the skier's next frames (B3 rule 2, state 217) */
+        float rise;
+        memcpy(&rise, &o->c, sizeof(rise));
+        e->dyn.aim = o->v;
+        e->dyn.aim_rise = rise;
+        e->dyn.aim_time = 2;
+        break;
+    }
     case TC_AI_POP_LEVEL:
         e->events.level = m->names[o->b];
         e->events.place = o->c != TC_AI_NONE ? m->names[o->c] : NULL;

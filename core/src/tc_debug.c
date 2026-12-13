@@ -131,6 +131,35 @@ static const char *const use_names[TC_DEBUG_USES] = {"tests", "gives", "takes", 
 static const uint8_t use_order[TC_DEBUG_USES] = {TC_DEBUG_USE_GIVES, TC_DEBUG_USE_TAKES, TC_DEBUG_USE_SETS,
                                                  TC_DEBUG_USE_ADDS, TC_DEBUG_USE_TESTS, TC_DEBUG_USE_READS};
 
+/* The save values (docs/ENGINE.md "Game progress"): 0 the bees, 1-6 Doc's six things (the HUD's 0x41c010 order), and
+ * from 7 each level's World slot k (its tings) and k + 1 (its spades), in this order. */
+static const char *const DOC_THINGS[6] = {"domino", "helicon", "stone", "pig", "feather", "spring"};
+static const char *const WORLD_LEVELS[12] = {"Totalski", "sud0", "cavedoc", "carota", "north", "LeCanyon", "cock01",
+                                             "pyramide", "marmite", "Land", "skymap", "BigBoss"};
+#define BONUS_FIRST 7u
+#define BONUS_LEVELS 10u /* the inventory's (Inventor2): Totalski to Land */
+
+const char *tc_debug_value_name(uint32_t slot) {
+    static char buf[40]; /* one at a time, as the menu draws */
+    if (slot == 0) return "the bees";
+    if (slot <= 6) {
+        snprintf(buf, sizeof(buf), "Doc's %s", DOC_THINGS[slot - 1]);
+        return buf;
+    }
+    if (slot >= VALUE_COUNT || (slot - BONUS_FIRST) / 2 >= 12) return "";
+    snprintf(buf, sizeof(buf), "%s %s", WORLD_LEVELS[(slot - BONUS_FIRST) / 2], (slot - BONUS_FIRST) % 2 ? "spades" : "tings");
+    return buf;
+}
+
+/* The actions after a page's flags, one list for both pages. */
+enum { DO_ALL_ON, DO_STORY_START, DO_SCOPE, DO_RELOAD, DO_ZERO, DO_DOC_FULL, DO_BONUS_FULL, DO_NONE };
+static int action_of(uint32_t page, uint32_t act) {
+    static const int powers[TC_DEBUG_POWER_ACTIONS] = {DO_ALL_ON, DO_STORY_START, DO_SCOPE, DO_RELOAD};
+    static const int values[TC_DEBUG_VALUE_ACTIONS] = {DO_ZERO, DO_DOC_FULL, DO_BONUS_FULL, DO_SCOPE, DO_RELOAD};
+    if (page == TC_DEBUG_POWERS) return act < TC_DEBUG_POWER_ACTIONS ? powers[act] : DO_NONE;
+    return act < TC_DEBUG_VALUE_ACTIONS ? values[act] : DO_NONE;
+}
+
 uint32_t tc_debug_row_count(uint32_t page) {
     return page == TC_DEBUG_POWERS ? TC_DEBUG_ROW_FLAGS + TC_DEBUG_POWER_ROWS + TC_DEBUG_POWER_ACTIONS
                                    : TC_DEBUG_ROW_FLAGS + VALUE_COUNT + TC_DEBUG_VALUE_ACTIONS;
@@ -242,19 +271,29 @@ void tc_debug_input(tc_debug *d, uint32_t buttons, float dt, tc_ai_globals *g) {
         }
         return;
     }
-    act = row - flags;
-    if (d->page == TC_DEBUG_VALUES) /* the same actions, without "all on" */
-        act = act == TC_DEBUG_ACT_ZERO ? 100 : act == TC_DEBUG_ACT_VALUE_SCOPE ? TC_DEBUG_ACT_SCOPE : TC_DEBUG_ACT_RELOAD;
-    if (act == TC_DEBUG_ACT_SCOPE) {
+    act = (uint32_t)action_of(d->page, row - flags);
+    if (act == DO_SCOPE) {
         if (step || (fire & TC_DEBUG_OK)) d->all_levels = !d->all_levels;
         return;
     }
     if (!(fire & TC_DEBUG_OK)) return;
-    if (act == TC_DEBUG_ACT_RELOAD) d->reload = true;
+    if (act == DO_RELOAD) d->reload = true;
     if (!g) return;
-    if (act == TC_DEBUG_ACT_ALL_ON) g->powers = TC_AI_POWERS_ALL;
-    if (act == 100) memset(g->values, 0, sizeof(g->values));
-    if (act == TC_DEBUG_ACT_STORY_START) tc_ai_globals_new_game(g); /* GAM_00419290 */
+    switch (act) {
+    case DO_ALL_ON: g->powers = TC_AI_POWERS_ALL; break;
+    case DO_STORY_START: tc_ai_globals_new_game(g); break; /* GAM_00419290 */
+    case DO_ZERO: memset(g->values, 0, sizeof(g->values)); break;
+    case DO_DOC_FULL: /* each of Doc's things complete (6 of 6, the inventory's "%d /6") */
+        for (row = 1; row <= 6; row++) g->values[row] = 6;
+        break;
+    case DO_BONUS_FULL: /* the inventory's levels: 20 tings, 10 spades each (Inventor2's "/20", "/10") */
+        for (row = 0; row < BONUS_LEVELS; row++) {
+            g->values[BONUS_FIRST + 2 * row] = 20;
+            g->values[BONUS_FIRST + 2 * row + 1] = 10;
+        }
+        break;
+    default: break;
+    }
 }
 
 /* ---- the screen ---- */
@@ -396,16 +435,16 @@ static void layout(const tc_debug *d, const tc_ai_globals *g, const char *level,
             put(s, line, 3, 10, a, "value %2u", (unsigned)k);
             if (g) put(s, line, 13, 8, g->values[k] ? A_ON : A_DIM, "%6d", (int)g->values[k]);
             else put(s, line, 13, 8, A_DIM, "     -");
-            put(s, line, 23, LEFT_W - 23, sel ? A_SELECTED : A_DIM, "%s", k == 0 ? "the bees" : "");
+            put(s, line, 23, LEFT_W - 23, sel ? A_SELECTED : A_DIM, "%s", tc_debug_value_name(k));
         } else {
-            uint32_t act = i - TC_DEBUG_ROW_FLAGS - flags;
-            if (page == TC_DEBUG_VALUES)
-                act = act == TC_DEBUG_ACT_ZERO ? 100 : act == TC_DEBUG_ACT_VALUE_SCOPE ? TC_DEBUG_ACT_SCOPE : TC_DEBUG_ACT_RELOAD;
+            const int act = action_of(page, i - TC_DEBUG_ROW_FLAGS - flags);
             put(s, line, 3, LEFT_W - 3, a,
-                act == TC_DEBUG_ACT_ALL_ON ? "All powers on" :
-                act == TC_DEBUG_ACT_STORY_START ? "Story start: a new game's values" :
-                act == 100 ? "All values to 0" :
-                act == TC_DEBUG_ACT_SCOPE ? (d->all_levels ? "Uses shown:  < every level >" : "Uses shown:  < this level >") :
+                act == DO_ALL_ON ? "All powers on" :
+                act == DO_STORY_START ? "Story start: a new game's values" :
+                act == DO_ZERO ? "All values to 0" :
+                act == DO_DOC_FULL ? "Doc's six things: all complete" :
+                act == DO_BONUS_FULL ? "Every level's tings and spades: full" :
+                act == DO_SCOPE ? (d->all_levels ? "Uses shown:  < every level >" : "Uses shown:  < this level >") :
                 "Reload the level with these");
         }
     }
@@ -428,8 +467,8 @@ static void layout(const tc_debug *d, const tc_ai_globals *g, const char *level,
         if (page == TC_DEBUG_POWERS)
             snprintf(head, sizeof(head), "Power 0x%04X: %s", (unsigned)key,
                      power_names[k][0] ? power_names[k] : "what it is has not been read");
-        else snprintf(head, sizeof(head), "Save value %u%s", (unsigned)k,
-                      k == 0 ? ": the bees" : k <= 6 ? ": one of Doc's six things (inferred)" : "");
+        else snprintf(head, sizeof(head), "Save value %u%s%s", (unsigned)k, tc_debug_value_name(k)[0] ? ": " : "",
+                      tc_debug_value_name(k));
         pane_add(&p, A_TITLE, 0, head);
         pane_add(&p, A_DIM, 0, d->all_levels ? "Its uses in every level:" :
                                "Its uses in this level (and by Ed and the others in every level):");
@@ -445,15 +484,17 @@ static void layout(const tc_debug *d, const tc_ai_globals *g, const char *level,
             }
         }
     } else {
-        uint32_t act = chosen - TC_DEBUG_ROW_FLAGS - flags;
-        if (page == TC_DEBUG_VALUES)
-            act = act == TC_DEBUG_ACT_ZERO ? 100 : act == TC_DEBUG_ACT_VALUE_SCOPE ? TC_DEBUG_ACT_SCOPE : TC_DEBUG_ACT_RELOAD;
+        const int act = action_of(page, chosen - TC_DEBUG_ROW_FLAGS - flags);
         pane_add(&p, A_TEXT, 0,
-                 act == TC_DEBUG_ACT_ALL_ON ? "Every power on (0xFFFF): how the port has started every level so far." :
-                 act == TC_DEBUG_ACT_STORY_START ? "A new game: no powers, no bees, none of Doc's six objects (-1). Then reload the level: expect every "
-                                                   "gate shut and every missing-power bug at once." :
-                 act == 100 ? "Every save value to 0. The powers stay." :
-                 act == TC_DEBUG_ACT_SCOPE ? "Whose uses the lines here list: this level's characters, or every level's." :
+                 act == DO_ALL_ON ? "Every power on (0xFFFF): how the port has started every level so far." :
+                 act == DO_STORY_START ? "A new game: no powers, no bees, none of Doc's six objects (-1). Then reload the level: expect every "
+                                         "gate shut and every missing-power bug at once." :
+                 act == DO_ZERO ? "Every save value to 0. The powers stay." :
+                 act == DO_DOC_FULL ? "Each of Doc's six things at 6 (complete): the inventory's first page (F1) full; sud0's Doc and "
+                                      "Suzy read these slots. Reload the level for the scripts that test them once." :
+                 act == DO_BONUS_FULL ? "The inventory's ten levels (Totalski to Land): 20 tings and 10 silver spades each, the "
+                                        "inventory's tally (F1, its second page) at 180 / 100." :
+                 act == DO_SCOPE ? "Whose uses the lines here list: this level's characters, or every level's." :
                  "Starts this level again from Ed's start place, with the powers, save values and lives as they are "
                  "now. Its scripts then make their first tests against them.");
     }

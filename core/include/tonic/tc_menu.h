@@ -74,6 +74,26 @@ typedef struct tc_menu_named_text { char name[40]; uint8_t font; char *text; } t
  * Ed turning in it: `turns` pictures in the atlas (uv u0, v0, u1, v1), anticlockwise from his front. */
 #define TC_MENU_SKIN_TURNS 16
 typedef struct tc_menu_skin { char id[16]; char name[24]; float uv[TC_MENU_SKIN_TURNS][4]; } tc_menu_skin;
+/* The inventory's pages as fix.sna lays them out (menu.ttmn INVP; docs/ENGINE.md "The inventory"): Inventor (Doc's six
+ * things round MENU\GREENCIRCLE), Inventor2 (the levels' tings and spades), Inventor_MapSud0 (the world's map, Ed's head
+ * on it). An item: TC_MENU_INV_TEXT a text (`text`), TC_MENU_INV_VALUE a value the page fills in (`text`, `second`: the
+ * text records' names it fills, MNU_INV_*VALUE*), TC_MENU_INV_OBJECT one of Doc's things turning (a 3D perso in the exe;
+ * port: its HUD icon). x, y in the HUD's units (tc_hud.h: 7 high, the camera 5 away), z the depth (> 0: further). */
+#define TC_MENU_INV_TEXT 0
+#define TC_MENU_INV_VALUE 0x201
+#define TC_MENU_INV_OBJECT 0x402
+#define TC_MENU_INV_ITEMS 24
+typedef struct tc_menu_inv_item { uint16_t type; char text[32], second[32]; float x, y, z; } tc_menu_inv_item;
+typedef struct tc_menu_inv_page {
+    char name[24];
+    uint8_t layer_count;
+    tc_menu_bg layers[2];
+    uint8_t item_count;
+    tc_menu_inv_item items[TC_MENU_INV_ITEMS];
+} tc_menu_inv_page;
+enum { TC_MENU_INV_PARTS, TC_MENU_INV_TALLY, TC_MENU_INV_MAP, TC_MENU_INV_PAGES };
+/* The Special Edition's inventory texts (menu.ttmn INVS: its INVENTOR/ENGLISH/TEXT.INV by number). */
+typedef struct tc_menu_se_string { uint16_t id; char *text; } tc_menu_se_string;
 
 typedef struct tc_menu_data {
     uint16_t atlas_width, atlas_height;
@@ -90,9 +110,25 @@ typedef struct tc_menu_data {
     uint8_t skin_turns;
     float skin_aspect;        /* a skin picture's width / height */
     tc_menu_skin *skins;
+    uint8_t inv_page_count;   /* 0: a menu.ttmn without INVP (the inventory shows the port's own words only) */
+    tc_menu_inv_page inv_pages[TC_MENU_INV_PAGES];
+    uint8_t se_image;         /* INVS: the Special Edition inventory's background (an IMGS picture), 0xFF none */
+    uint16_t se_text_count;
+    tc_menu_se_string *se_texts;
 } tc_menu_data;
 
-/* ---- What a frontend draws, back to front: the layers (a picture over the whole viewport, uv per corner: corners 0
+/* What the inventory shows (tc_viewer_inventory fills it): the save values (tc_ai_globals.values: 0 the bees, 1-6 Doc's
+ * things, a level's World slot k its tings and k+1 its spades), the powers, the level and Ed's sector by name, and the
+ * edition (0 retail, 1 the Special Edition: the edition's own pages). */
+typedef struct tc_inventory {
+    int16_t values[31];
+    uint16_t powers;
+    uint8_t edition;
+    bool valid;               /* false: no game (the pages show no counts) */
+    char level[32], sector[32];
+} tc_inventory;
+
+/* ---- What a frontend draws, back to front: the layers (a picture over its rect, uv per corner: corners 0
  * top-left, 1 top-right, 2 bottom-left, 3 bottom-right; sample it repeating), then the quads over the atlas. Over a
  * running game (the game menu, tc_menu_in_game) the layers are TC_MENU_IMAGE_DIM (black at `alpha`, uv unused) and
  * TC_MENU_IMAGE_SWIRL: the frontend's own swirling picture (port: sud0's rainbow pool, Sud0/o_zarbi_auntxy), drawn at
@@ -100,7 +136,9 @@ typedef struct tc_menu_data {
 #define TC_MENU_IMAGE_DIM 0xFF
 #define TC_MENU_IMAGE_SWIRL 0xFE
 #define TC_MENU_SWIRL_ALPHA 0.16f
-typedef struct tc_menu_layer { uint8_t image; float uv[4][2]; float alpha; } tc_menu_layer;
+/* rect: where it lies, x0, y0, x1, y1 in viewport units (0..1, y down): the whole viewport, but for a 4:3 picture that
+ * must not stretch (the inventory's map). */
+typedef struct tc_menu_layer { uint8_t image; float uv[4][2]; float alpha; float rect[4]; } tc_menu_layer;
 /* rect x0, y0, x1, y1 in viewport units (0..1, y down); uv u0, v0, u1, v1 of the atlas; color multiplies the texel. */
 typedef struct tc_menu_quad { float rect[4], uv[4], color[4]; } tc_menu_quad;
 #define TC_MENU_MAX_QUADS 1024
@@ -112,6 +150,8 @@ typedef enum tc_menu_screen {
     TC_MS_GAME,               /* the game menu over a level (Esc, Start): the exe's "InGame" (GAME MENU) */
     TC_MS_CUSTOMIZE,          /* port: CUSTOMIZATION, Ed's skin (the user, 2026-11-16) */
     TC_MS_EXTRAS,             /* port: EXTRAS (CUSTOMIZATION, TONIC VIEWER, REPLAYS; the user, 2026-11-16) */
+    TC_MS_INVENTORY,          /* the inventory over a level (F1 in retail, Tab in the Special Edition): its pages,
+                               * the next one on the key again or Left / Right, Esc back to the game */
     TC_MS_COUNT
 } tc_menu_screen;
 
@@ -119,7 +159,8 @@ typedef enum tc_menu_input {
     TC_MI_UP, TC_MI_DOWN, TC_MI_LEFT, TC_MI_RIGHT,
     TC_MI_CONFIRM,            /* Return, Space, the pad's Cross / A */
     TC_MI_BACK,               /* Esc, the pad's Circle / B */
-    TC_MI_ERASE               /* Backspace / Delete: a letter of the name; on LOAD / DELETE GAME, the game shown */
+    TC_MI_ERASE,              /* Backspace / Delete: a letter of the name; on LOAD / DELETE GAME, the game shown */
+    TC_MI_PAGE                /* the inventory's key again (F1, Tab): its next page */
 } tc_menu_input;
 
 typedef enum tc_menu_command {
@@ -171,6 +212,9 @@ typedef struct tc_menu {
     uint32_t layer_count;
     tc_menu_quad quads[TC_MENU_MAX_QUADS];
     uint32_t quad_count;
+    tc_inventory inventory;     /* TC_MS_INVENTORY: what it shows (tc_menu_set_inventory) */
+    int inv_page;               /* its page: the index into tc_menu_inv_pages' list */
+    tc_menu_bg inv_bgs[TC_MENU_INV_PAGES][2]; /* the retail pages' backgrounds' running state */
 } tc_menu;
 
 void tc_menu_init(tc_menu *m);
@@ -198,6 +242,17 @@ bool tc_menu_drag(tc_menu *m, float x, float y);
 void tc_menu_scroll(tc_menu *m, int rows);
 /* The game menu (or its OPTIONS) is showing: draw it over the game (its layers dim and swirl). */
 bool tc_menu_in_game(const tc_menu *m);
+/* The inventory: what it shows (copied), then tc_menu_show(m, TC_MS_INVENTORY) opens it at its first page. Its pages, by
+ * the edition: retail Inventor, Inventor2, and the map (the exe has the map in sud0 only, and goes Inventor, Inventor2,
+ * Inventor, map there; port: the map on every level, Ed's head on it in sud0, one page after the other); the Special
+ * Edition's (port, from its texts): its items, then its worlds. Up to TC_MENU_INV_PAGES + 1 (out: the pages, as
+ * TC_MENU_INV_* or TC_MENU_INV_SE_*); returns the count. */
+#define TC_MENU_INV_SE_ITEMS 16
+#define TC_MENU_INV_SE_WORLDS 17
+void tc_menu_set_inventory(tc_menu *m, const tc_inventory *inv);
+int tc_menu_inv_pages(const tc_menu *m, int *out);
+/* The Special Edition's text of that number ("" none). */
+const char *tc_menu_se_text(const tc_menu *m, int id);
 /* The command the last inputs gave, and clears it. */
 tc_menu_command tc_menu_take_command(tc_menu *m);
 void tc_menu_update(tc_menu *m, float dt);

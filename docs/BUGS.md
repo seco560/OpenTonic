@@ -537,20 +537,56 @@ platforms on the way to the north plain.
 
 ## Special Edition scripts, open (2026-12-11)
 
-The SE levels' persos run since 2026-12-11 (docs/SE.md "The level persos run"). Headless only so far. To do, in order:
-1. **pyramide, Gun_GenPierre2 (perso 8308): softlock.** It forces Ed's fall (B60) every tick while he is in its zone and he
-   lands inside it, so the fall starts over for ever. SE B96 has no set-up, only a rule on its own clock (dsg47), so forcing
-   it again loses nothing; retail's B60 restarts the clock. Fix: in se_ed.py, force it only when he is not in B60 / B77.
-2. **castcheck's pit test on the SE** fails on cock01 and pyramide (8 lines): it drops Ed on the marker, and the SE's zones
-   are beside it. Dropped into the real zones, cock01's three and pyramide's first pit work. Use the zone's centre. cock01's
-   fall is covered 1.2 to 1.8 s later, the test allows 1.2: read why before touching the limit.
-3. **Totalski**: castcheck's "Ed dies and comes back, and runs" fails (he is back, ran 0.0); it failed before this work too.
-4. **SE camera scripts** (SetCameraMode, SetCameraAngle ...: 1,000s of calls) do nothing, but mode 6 starts the outro's
-   director shot, which holds Ed: pyramide's entrance mummy uses it (Gun_MomieEntree, B11). Check it in the app.
-5. SE sounds and animation events, fonts, speech, Ed's B58 / B71 / R28 / B5 (sud0's barge, the feather), dsg12 / 23 / 36 / 39 / 42.
-6. Not run after this work: the full `checkall` and `CUSTOM=0`, viewcheck on the SE levels; the app on the new scripts;
-   the SDL shader changes (no glslangValidator here: level.frag and gpu.c uncompiled); CrazyTown's re-export and the
-   custom layer after it.
+What works since the second day: docs/SE.md "The second day's work" and "Sounds"; docs/CAMERA.md "Cameras the scripts drive".
+Checked headless; in the app only as pictures (a guard fight in LeCanyon and marmite, pyramide's switch, Land's opening; sud0's barge
+Doc is drawn right, but his sequence never started there).
+1. **To play in the app:** Land's opening (the camera on the guards dropping in), the guards (LeCanyon, marmite, Land, cock01: does the fight feel fair, are the pair camera and its
+   transitions right), the SE's sounds, the barge Doc's whole sequence, the level changers (Land's end -> outro, the barge
+   Doc -> sud0, cavedoc's Doc), pyramide's bath switch (`Gun_SwitchBaignoire`, never triggered in a check).
+2. **Castcheck, known:** retail cock01 "Ed dies and comes back, and runs" fails outside the default gate.
+   SE LeCanyon "no perso replays sounds" fails too (47 in 10 s, the limit 40): `CHR_Garde2emePilone`, a machine gun, one
+   shot per firing state. His B59 fires whenever Ed is within 30 degrees of his front, at any distance (84 units at the
+   start): the script's own. Not a replay; the limit left as it is.
+3. **Not ported:** PROC 100 (the object in the barge Doc's hand), 126-128 (persos' lights: lightning, torches), 37, META 38
+   (cavedoc's shake), the camera's fine settings (PROC 163, 165, 170-173, 182, 184, 192), speech, SE Ed's B5 and
+   dsg12 / 23 / 36 / 39 / 42, water splash particles. (The SE's music: done 2026-12-12, docs/SE.md "Music"; fonts:
+   2026-12-11.)
+4. **Totalski:** the persos may not touch Ed (`SE_HANDS_OFF`). Its run clock (`Proc_DisplayChrono`) ran all along but
+   drew retail's strings 95 / 96; since 2026-12-11 the SE's text and font nodes are retail's by name (docs/SE.md "Texts and
+   fonts"). Every text an SE script uses (95, 96, 97, 348) has a retail namesake (surveyed 2026-12-12): the 234 without
+   one are its menus' and credits', which the port replaces. Still to do: a clock for the SSX courses.
+7. **The inventory (F1, 2026-12-11):** not seen in the app. To check there: the Retail pages against the original (the
+   icons' sizes and places stand in for its turning 3D persos), the SE's pages (a port: its 3D cabinet and globe are not
+   ported), and that F12 for the controls suits (F1 was theirs). Which power is the stick (7?) is a guess.
+5. **Retail Ed's COND 30** (36 uses: is the way clear) still answers no for him; it would change how he moves.
+6. The SDL shader changes are uncompiled here (no glslangValidator).
+8. **The SE's music (2026-12-12), not heard in the app.** To check there: themes change as Ed crosses rooms (carota from
+   sctrepair03 on, LeCanyon, sud0), the seams between a theme's parts and between its intro and its loop, the ambiences
+   under the music. Port choices to revisit: one crossing a frame (the exe walks every sector one move crossed), a teleport
+   counts as a crossing, the level's Retail track plays until the first crossing (the original: silence), an ambience's
+   level is its theme's (the volume event's own value unread). SDL's music.c / sfx.c changes are type-checked only.
+
+**2026-12-11 change to Ed's family number (0 -> 1): reverted 2026-12-12.** It "fixed" something never playtested as broken,
+and with it SE guards took two blows and then fell off their arch alive (SE LeCanyon: family 1 is its save points). Ed is
+family 0 again, as he always was in the port. His impact stars (PROC 86) stay.
+
+**2026-12-12, found in the user's playtest and fixed:** sud0's Suzy looped on her greeting for ever and held Ed (the game
+locked). Cause: the 2026-12-11 Proc9 change (a resumed action keeps the value Proc9 left) applied that value on the frame
+the action ends too; `Proc9(1)` before her second turn made its end a stop, and the script started over. Now the kept value
+stands while the action runs only (tc_ai.c run_script, a port choice: the exe's handling of that frame is unread). The
+guards' `Proc9(0)` is unaffected. Regression scenario: core/tests/scenarios/sud0_suzy.probe (storycheck). The gates had
+passed with both bugs: nothing checked a talk scene nor a stick blow on a guard. An SE guard scenario is still missing
+(storycheck reads retail levels only).
+
+**Totalski's spring stars (2026-12-12): aimed, not seen in the app.** They land Ed on the ledge, on the speed-up
+arrow, and (the last) on the arrow of the raised corridor over the hole (headless, docs/NOTES.md "Slope props"). Not
+checked: a run at full speed into each star (probe places him on it).
+
+**SSX course clock (2026-12-12): not seen in the app.** hudcheck runs it headless (SSX_Trick); the Swift and SDL records
+are type-checked only (the SDL app does not build here: no glslangValidator).
+
+**Crazy Town textures (user, 2026-12-12):** "a bunch still don't look proper". All 373 texture files resolve; what is wrong
+is unknown: needs a screenshot.
 
 **2026-12-11, fixed:** SE levels came out with no textures: exported to a scratch folder, then copied in; a level names its textures
 relative to the folder it was written to. Always export to the final folder. custom.py now redoes an edit whose textures are missing.

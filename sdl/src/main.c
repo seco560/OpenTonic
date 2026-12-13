@@ -54,7 +54,9 @@ static const char *controls_text =
     "Music and sound effects:  M mute / unmute  (level -> track table: out/audio/music.tsv)\n"
     "Main menu:  arrows (W S A D) + Enter, Esc back; NEW GAME takes a typed name; REPLAYS: the recordings\n"
     "Tonic Viewer (the levels grid):  arrow keys + Enter, or click  -  Ctrl+L back to the grid, from it the main menu  -  Esc the menu  -  V intro\n"
-    "Controls:  F1  -  Full screen:  F11  -  Quit:  Ctrl+Q\n"
+    "Controls:  F12  -  Full screen:  F11  -  Quit:  Ctrl+Q\n"
+    "Inventory:  F1  the level's edition's own pages (retail: Doc's things, tings and spades, the map; the Special Edition:\n"
+    "  its items, its worlds)  -  F1 again or left / right the next page, Esc back to the game\n"
     "Debug menu:  F4  the game's powers and save values, who uses them, switches; the game holds while it\n"
     "  is open  -  W / S or up / down choose, A / D or left / right change, Space or E switch\n"
     "Recording:  always on  -  F9 or the touchpad marks this moment\n"
@@ -67,11 +69,11 @@ static const char *controls_text =
     "  Left stick:  move Ed (push further to run) / fly  -  Right stick:  camera  -  R3 (click):  free-fly / play\n"
     "  Cross:  Jump  -  Square:  Action  -  Circle:  Shoot  -  R1:  Lateral / fly up  -  L1:  fly down\n"
     "  R2:  fly faster  -  L2:  recentre the camera  -  Triangle:  close-up  -  L3 (click):  first person\n"
-    "  D-pad up / down:  camera distance / fly speed  -  Start:  the game menu  -  Select:  controls\n"
+    "  D-pad up / down:  camera distance / fly speed  -  Start:  the game menu  -  Select:  the inventory (again: its page)\n"
     "  Menu:  D-pad or left stick, Cross / Start choose, Circle back, Triangle erases  -  Levels grid:  Circle the menu\n"
     "  Level select:  D-pad or left stick, Cross opens, Triangle plays the intro  -  Intro:  Cross, Circle or Start skip\n"
     "\n"
-    "F1 or Esc closes this";
+    "F12 or Esc closes this";
 
 typedef struct app {
     SDL_Window *window;
@@ -727,11 +729,12 @@ static void close_menu(app *a) {
 }
 
 /* Esc, the pad's Start in a level: the game menu over it (the game holds, the camera drifts round Ed). In photo mode
- * Esc leaves photo mode instead. */
-static void open_game_menu(app *a) {
+ * Esc leaves photo mode instead. inventory: F1, the pad's Select: the inventory instead (tc_menu.h TC_MS_INVENTORY). */
+static void open_game_menu(app *a, bool inventory) {
     tc_viewer *v = a->view ? &a->view->viewer : NULL;
     if (!v || a->menu_on || a->replaying) return;
     if (v->paused && !v->game_menu) { /* photo mode: back to the game */
+        if (inventory) return;
         tc_viewer_toggle_pause(v);
         set_captured(a, true);
         update_title(a);
@@ -746,7 +749,12 @@ static void open_game_menu(app *a) {
     set_captured(a, false);
     if (!ok) return; /* no menu data: Esc frees the mouse, as it did */
     a->menu_on = a->game_menu = true;
-    tc_menu_show(a->menu.m, TC_MS_GAME);
+    if (inventory) {
+        tc_inventory inv;
+        tc_viewer_inventory(v, &inv);
+        tc_menu_set_inventory(a->menu.m, &inv);
+        tc_menu_show(a->menu.m, TC_MS_INVENTORY);
+    } else tc_menu_show(a->menu.m, TC_MS_GAME);
     tc_viewer_set_game_menu(v, true);
     update_title(a);
 }
@@ -911,7 +919,7 @@ static bool photo_mode(const app *a) {
 static void level_key(app *a, const SDL_KeyboardEvent *k) {
     tc_viewer *v = &a->view->viewer;
     SDL_Scancode sc = k->scancode;
-    if (sc == SDL_SCANCODE_ESCAPE) { if (!k->repeat) open_game_menu(a); return; }  /* the game menu (photo mode: out of it) */
+    if (sc == SDL_SCANCODE_ESCAPE) { if (!k->repeat) open_game_menu(a, false); return; }  /* the game menu (photo mode: out of it) */
     if (sc == SDL_SCANCODE_SPACE && photo_mode(a)) { if (!k->repeat) a->photo_wanted = true; return; }  /* a photo */
     if (sc == SDL_SCANCODE_F4) {  /* F4: the debug menu (tc_debug.h) */
         if (!k->repeat) tc_viewer_toggle_debug(v);
@@ -1151,7 +1159,7 @@ static void key_down(app *a, const SDL_KeyboardEvent *k) {
             if (!k->repeat) music_set_muted(!music_muted());
             return;
         }
-        if (sc != SDL_SCANCODE_F1) {
+        if (sc != SDL_SCANCODE_F12) {
             menu_command(a, menu_key(&a->menu, k));
             return;
         }
@@ -1202,8 +1210,12 @@ static void key_down(app *a, const SDL_KeyboardEvent *k) {
         }
         return;
     }
-    if (sc == SDL_SCANCODE_F1 || (ctrl && sc == SDL_SCANCODE_SLASH)) {
+    if (sc == SDL_SCANCODE_F12 || (ctrl && sc == SDL_SCANCODE_SLASH)) { /* the controls */
         if (!k->repeat) { a->help = !a->help; if (a->help) set_captured(a, false); }
+        return;
+    }
+    if (sc == SDL_SCANCODE_F1 && a->view && !a->help) { /* the inventory (the retail exe's key) */
+        if (!k->repeat) open_game_menu(a, true);
         return;
     }
     if (sc == SDL_SCANCODE_F11 || (alt && (sc == SDL_SCANCODE_RETURN || sc == SDL_SCANCODE_KP_ENTER))) {
@@ -1254,7 +1266,11 @@ static void pad_button(app *a, const SDL_GamepadButtonEvent *b) {
         return;
     }
     if (a->next_level) return;  /* the loading screen after it */
-    if (button == SDL_GAMEPAD_BUTTON_BACK) {  /* Select: the controls (F1) */
+    if (button == SDL_GAMEPAD_BUTTON_BACK) {  /* Select: the inventory in a level (F1), else the controls (F12) */
+        if (a->view && !a->help && !a->replaying) {
+            open_game_menu(a, true);
+            return;
+        }
         a->help = !a->help;
         if (a->help) set_captured(a, false);
         return;
@@ -1266,7 +1282,7 @@ static void pad_button(app *a, const SDL_GamepadButtonEvent *b) {
     if (a->view) {
         if (button == SDL_GAMEPAD_BUTTON_SOUTH && photo_mode(a)) { a->photo_wanted = true; return; }  /* Cross: a photo */
         if (button == SDL_GAMEPAD_BUTTON_TOUCHPAD) { mark_moment(a); return; }  /* F9 */
-        if (button == SDL_GAMEPAD_BUTTON_START) { open_game_menu(a); return; }  /* the game menu (Esc) */
+        if (button == SDL_GAMEPAD_BUTTON_START) { open_game_menu(a, false); return; }  /* the game menu (Esc) */
         if (tc_viewer_debug_open(&a->view->viewer)) {  /* the menu (F4) takes the held actions and nothing else */
             pad_actions(a, input_pad_actions(button), true);
             return;
@@ -1920,7 +1936,7 @@ int main(int argc, char **argv) {
 
     SDL_Log("Controls: WASD move, arrow keys look, R/F up/down, Shift fast; click to capture mouse-look, Esc to release; "
             "wheel = fly speed / play-mode zoom; , / . field of view; P pause animation; F2 antialiasing; F3 supersampling; starts as Ed when the level has "
-            "him, Tab toggles free-fly (Space jump); Ctrl+L level select; F1 controls; F11 fullscreen");
+            "him, Tab toggles free-fly (Space jump); Ctrl+L level select; F1 inventory; F12 controls; F11 fullscreen");
     if (want_replay && !replay_file) replay_file = record_latest();
     if (want_replay && start_playback(&a, replay_file)) {}
     else if (level_file && open_level(&a, level_file, NULL)) {}
@@ -1948,8 +1964,10 @@ int main(int argc, char **argv) {
         pad_update(&a, dt);
         if (a.view && a.replaying) playback_tick(&a, dt);
         else if (a.view) {
+            uint32_t record_ms;
             tc_viewer_update(&a.view->viewer, dt);
             sfx_play(&a.view->viewer);
+            if (tc_viewer_take_course_record(&a.view->viewer, &record_ms)) course_record_write(a.view->level.name, record_ms);
         }
         if (a.view) sfx_update(&a.view->viewer); /* the sounds heard from somewhere: where their emitters are now */
         if (a.view) {

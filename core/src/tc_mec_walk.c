@@ -257,7 +257,7 @@ static void sweep_tri(const tc_tri *tri, void *user) {
  * triangles as the static world's (FUN_00465b60 / FUN_0046ff70), spheres FUN_0046d600 / FUN_004704c0 (the centre against
  * the sphere's centre at R + r), boxes FUN_0046d8a0 / FUN_00470610 (the box grown by r). The earliest contact wins over
  * everything so far (DAT_0050e140). */
-static void sweep_obstacle(sweep_ctx *x, const tc_obstacle *ob, bool zones_only) {
+static void sweep_obstacle(sweep_ctx *x, const tc_obstacle *ob, bool zones_only, bool skip_zones) {
     uint16_t k;
     uint32_t j;
     for (k = 0; k < ob->part_count; k++) {
@@ -265,7 +265,7 @@ static void sweep_obstacle(sweep_ctx *x, const tc_obstacle *ob, bool zones_only)
         const tc_pcol_object *o = q->object;
         tc_vec3 p0, d, e = tc_v3_sub(q->centre, x->c0);
         if (o->object & TC_PCOL_ZONE) { /* its ZDR zones (FUN_0043c7d0): those of this pass's kind (flag 8 or not) */
-            if (o->hand != ((x->flags & 8) != 0)) continue;
+            if (skip_zones || o->hand != ((x->flags & 8) != 0)) continue;
         } else if (zones_only) {
             continue;
         }
@@ -341,7 +341,7 @@ static void sweep_obstacles(tc_collision *world, sweep_ctx *x) {
         if ((ob->flags & TC_PCOL_HAS_SET) && !(ob->flags & TC_PCOL_MEETS_PERSOS)) continue;
         if (ob->lo.x > hi.x || ob->lo.y > hi.y || ob->lo.z > hi.z || ob->hi.x < lo.x || ob->hi.y < lo.y || ob->hi.z < lo.z)
             continue;
-        sweep_obstacle(x, ob, ob->priority > world->self_priority);
+        sweep_obstacle(x, ob, ob->priority > world->self_priority, world->self_skips_zones);
     }
 }
 

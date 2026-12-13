@@ -281,7 +281,8 @@ static void sector_scenario(const char *dir) {
 
 /* The Special Edition's perso parts stay their size: a misread compressed scale (type 0xF, a symmetric matrix: level.py
  * se_matrix) drew them up to 256 times too big, shards across the screen. Every sector, 20 s, the largest scale of a perso
- * part's model matrix; the data's largest is about 5 (the outro's stretches). */
+ * part's model matrix; the data's largest is the zoom of Land's lightning, 5120 / 256 = 20 (a type 7 matrix: its storm first
+ * struck on 2026-12-11; the limit was 16 until then, over what had been seen). */
 static void se_scale_level(const char *dir, const char *name) {
     char path[512], what[160];
     uint8_t *data, *ai;
@@ -321,7 +322,7 @@ static void se_scale_level(const char *dir, const char *name) {
         }
     }
     snprintf(what, sizeof(what), "SE %s: perso parts at most %.2f x their size", name, (double)worst);
-    check(worst < 16, what);
+    check(worst <= 20.01f, what);
     tc_viewer_free(&v);
     free(ai);
     tc_level_free(&level);

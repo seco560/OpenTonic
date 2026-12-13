@@ -1,9 +1,10 @@
 #include "sfx.h"
 #include <SDL3/SDL.h>
 #include "tonic/tc_mixer.h"
+#include "music.h"
 #include "util.h"
 
-typedef enum sfx_kind { SFX_NONE, SFX_PLAY, SFX_LOOP, SFX_STOP, SFX_VOICE } sfx_kind;
+typedef enum sfx_kind { SFX_NONE, SFX_PLAY, SFX_LOOP, SFX_STOP, SFX_VOICE, SFX_MUSIC, SFX_AMBIENCE } sfx_kind;
 #define VOICE_STOP 8191 /* the core's TC_AI_VOICE_STOP: a line was dismissed */
 #define MIX_RATE 44100  /* the mixer's: the highest among the files (nearly all are 22050); every sound is read to it */
 
@@ -202,7 +203,9 @@ void sfx_load(const char *audio_dir) {
         sfx_event *e = &sfx.events[k];
         SDL_free(e->file);
         e->kind = SDL_strcmp(cols[1], "play") == 0 ? SFX_PLAY : SDL_strcmp(cols[1], "loop") == 0 ? SFX_LOOP
-                : SDL_strcmp(cols[1], "stop") == 0 ? SFX_STOP : SDL_strcmp(cols[1], "voice") == 0 ? SFX_VOICE : SFX_NONE;
+                : SDL_strcmp(cols[1], "stop") == 0 ? SFX_STOP : SDL_strcmp(cols[1], "voice") == 0 ? SFX_VOICE
+                : SDL_strcmp(cols[1], "music") == 0 ? SFX_MUSIC : SDL_strcmp(cols[1], "ambience") == 0 ? SFX_AMBIENCE
+                : SFX_NONE;
         e->file = cols[2][0] ? SDL_strdup(cols[2]) : NULL;
         e->volume = (float)SDL_strtod(cols[3], &end);
         if (end == cols[3]) e->volume = 1;
@@ -233,7 +236,16 @@ void sfx_play(const tc_viewer *view) {
         if (k == VOICE_STOP) { stop_speech(); continue; }
         if (k >= sfx.event_count || sfx.events[k].kind == SFX_NONE) continue;
         const sfx_event *e = &sfx.events[k];
+        if (e->kind == SFX_MUSIC || e->kind == SFX_AMBIENCE) { /* a theme: audio/music, played by music.c */
+            char *dir = sfx.folder ? path_join(sfx.folder, "../music") : NULL;
+            music_play_theme(e->file, e->kind == SFX_AMBIENCE, e->volume, dir);
+            SDL_free(dir);
+            continue;
+        }
         if (e->kind == SFX_STOP) { /* its loop, from that emitter (any, when the stop has none: a global one) */
+            if (e->stops >= 0 && e->stops < sfx.event_count
+                && (sfx.events[e->stops].kind == SFX_MUSIC || sfx.events[e->stops].kind == SFX_AMBIENCE))
+                music_stop_theme(sfx.events[e->stops].kind == SFX_AMBIENCE);
             lock();
             tc_mixer_stop_loop(m, e->stops, src);
             unlock();

@@ -75,6 +75,8 @@ def level_cmd(cmd, argv):
                 return f'wait {b}ms'
             if o in (ai.POP_TELEPORT, ai.POP_CAMERA):
                 return f'{ops[o]} ({v[0]:.1f}, {v[1]:.1f}, {v[2]:.1f})'
+            if o == ai.POP_AIM:
+                return f'land at ({v[0]:.1f}, {v[1]:.1f}, {v[2]:.1f}) rise {struct.unpack("<f", struct.pack("<I", c))[0]:g}'
             if o == ai.POP_LEVEL:
                 at = f' at {names[c]} / {names[a]}' if c != 0xFFFFFFFF else ''
                 return f'LEVEL {names[b]}{at}'

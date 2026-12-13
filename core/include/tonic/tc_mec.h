@@ -139,6 +139,11 @@ tc_vec3 tc_mec_ski_velocity(tc_mec_ski *s, const tc_ai_card *card, tc_mec_env en
                             tc_collision *world, tc_vec3 feet, tc_vec3 velocity, float dt);
 /* tc_player-style heading of the board's front (-y). */
 float tc_mec_ski_heading(const tc_mec_ski *s);
+/* Port (2026-12-12, not the exe's): the take-off velocity that lands a skier leaving `from` on `to`, flying as
+ * tc_mec_ski_velocity flies him (each 1/30 s: velocity -= gravity dt, |velocity| capped at top, then the move). The
+ * flight tops out `rise` above the higher end; the horizontal speed is found by bisection. Used for Totalski's spring
+ * stars, whose own vectors (the exe's data, as the port reads it) sent Ed elsewhere than the original does. */
+tc_vec3 tc_mec_ski_aim(tc_vec3 from, tc_vec3 to, float gravity, float top, float rise, float dt);
 
 /* ---- Types 0 and 4: walking, jumping, falling (Ed's ground and air cards) ----
  * Integrator FUN_004aa6af (both types) with forces/grip FUN_004c41c5 and the energy cut-off FUN_004c39f0; request
@@ -296,6 +301,9 @@ typedef struct tc_mec_dyn {
     tc_mec_env env;              /* the mechanical environment at its feet, this step */
     float env_depth;             /* below a water surface (the scripts' EnvHeight), from last frame's mechanics */
     uint32_t contacts;           /* what its AI sees next frame (TC_AI_CONTACT_*) */
+    tc_vec3 aim;                 /* port: a spring star's landing spot for the next ski take-off (tc_mec_ski_aim) */
+    float aim_rise;              /* how far above the higher end that flight tops out */
+    float aim_time;              /* seconds the aim waits for that take-off; 0 none */
 } tc_mec_dyn;
 
 /* A perso as its mechanics see it for one step: its AI (the motion requests, the state, the frame rate), its physics

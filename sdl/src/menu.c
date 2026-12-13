@@ -11,6 +11,51 @@ static char *pref_file(const char *name) {
     return p;
 }
 
+/* records.txt: one "LEVEL MS" line per course (level names have no spaces) */
+uint32_t course_record_read(const char *level) {
+    char *path = pref_file("records.txt");
+    size_t size = 0;
+    char *text = path ? (char *)SDL_LoadFile(path, &size) : NULL;
+    uint32_t found = 0;
+    const char *line = text;
+    size_t n = SDL_strlen(level);
+    while (line && *line) {
+        const char *end = SDL_strchr(line, '\n');
+        if (SDL_strncmp(line, level, n) == 0 && line[n] == ' ') found = (uint32_t)SDL_strtoul(line + n + 1, NULL, 10);
+        line = end ? end + 1 : NULL;
+    }
+    SDL_free(text);
+    SDL_free(path);
+    return found;
+}
+
+void course_record_write(const char *level, uint32_t ms) {
+    char *path = pref_file("records.txt"), *out;
+    size_t size = 0, n = SDL_strlen(level), used = 0, cap;
+    char *text = path ? (char *)SDL_LoadFile(path, &size) : NULL;
+    const char *line = text;
+    if (!path) return;
+    cap = size + n + 16;
+    out = (char *)SDL_malloc(cap);
+    while (out && line && *line) { /* every other course's line as it was */
+        const char *end = SDL_strchr(line, '\n');
+        size_t len = end ? (size_t)(end - line) + 1 : SDL_strlen(line);
+        if (!(SDL_strncmp(line, level, n) == 0 && line[n] == ' ')) {
+            SDL_memcpy(out + used, line, len);
+            used += len;
+            if (!end) out[used++] = '\n';
+        }
+        line = end ? end + 1 : NULL;
+    }
+    if (out) {
+        used += (size_t)SDL_snprintf(out + used, cap - used, "%s %u\n", level, (unsigned)ms);
+        if (!SDL_SaveFile(path, out, used)) SDL_Log("%s: %s", path, SDL_GetError());
+    }
+    SDL_free(out);
+    SDL_free(text);
+    SDL_free(path);
+}
+
 char *saves_folder(void) {
     const char *env = SDL_getenv("TONIC_SAVES");
     return env && *env ? SDL_strdup(env) : pref_file("Saves");
@@ -178,7 +223,7 @@ bool menu_open(menu_screen *s, gpu *g, SDL_Window *window, const char *level_fol
     }
     SDL_free(path);
     s->atlas = upload(g, s->m->data.atlas, s->m->data.atlas_width, s->m->data.atlas_height);
-    for (int i = 0; i < s->m->data.image_count && i < TC_MENU_MAX_LAYERS; i++)
+    for (int i = 0; i < s->m->data.image_count && i < MENU_MAX_IMAGES; i++)
         s->images[i] = upload(g, s->m->data.images[i].rgba, s->m->data.images[i].width, s->m->data.images[i].height);
     s->swirl = swirl ? upload_swirl(g, swirl) : NULL;
     tc_menu_set_options(s->m, options);
@@ -215,6 +260,7 @@ tc_menu_command menu_key(menu_screen *s, const SDL_KeyboardEvent *k) {
     case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: return k->repeat ? TC_MC_NONE : press(s, TC_MI_CONFIRM);
     case SDL_SCANCODE_ESCAPE: return k->repeat ? TC_MC_NONE : press(s, TC_MI_BACK);
     case SDL_SCANCODE_BACKSPACE: case SDL_SCANCODE_DELETE: return press(s, TC_MI_ERASE);
+    case SDL_SCANCODE_F1: return k->repeat ? TC_MC_NONE : press(s, TC_MI_PAGE); /* the inventory's next page */
     default: break;
     }
     if (naming) return TC_MC_NONE; /* letters come as text (menu_text) */
@@ -238,6 +284,7 @@ tc_menu_command menu_pad_button(menu_screen *s, SDL_GamepadButton b) {
     switch (b) {
     case SDL_GAMEPAD_BUTTON_SOUTH: case SDL_GAMEPAD_BUTTON_START: return press(s, TC_MI_CONFIRM);
     case SDL_GAMEPAD_BUTTON_EAST: return press(s, TC_MI_BACK);
+    case SDL_GAMEPAD_BUTTON_BACK: return press(s, TC_MI_PAGE); /* Select: the inventory's next page */
     case SDL_GAMEPAD_BUTTON_NORTH: return press(s, TC_MI_ERASE);
     case SDL_GAMEPAD_BUTTON_DPAD_UP: return press(s, TC_MI_UP);
     case SDL_GAMEPAD_BUTTON_DPAD_DOWN: return press(s, TC_MI_DOWN);
@@ -279,14 +326,17 @@ void menu_draw(menu_screen *s, gpu_frame *f, SDL_GPURenderPass *pass) {
     const tc_menu_quad *quads;
     tc_menu_build(s->m, H > 0 ? W / H : 1);
     layers = tc_menu_layer_list(s->m, &n);
-    for (k = 0; k < n; k++) { /* mode 3: the picture itself, sampled repeating */
+    for (k = 0; k < n; k++) { /* mode 3: the picture itself, sampled repeating, over the layer's rect */
         const tc_menu_layer *l = &layers[k];
+        const float *r = l->rect;
+        const float corners[4][2] = {{r[0], r[1]}, {r[2], r[1]}, {r[0], r[3]}, {r[2], r[3]}};
         if (l->image == TC_MENU_IMAGE_DIM)
-            gpu_quad(s->g, f, pass, NULL, (SDL_FRect){0, 0, W, H}, NULL, (SDL_FColor){0, 0, 0, l->alpha});
+            gpu_quad(s->g, f, pass, NULL, (SDL_FRect){r[0] * W, r[1] * H, (r[2] - r[0]) * W, (r[3] - r[1]) * H}, NULL,
+                     (SDL_FColor){0, 0, 0, l->alpha});
         else if (l->image == TC_MENU_IMAGE_SWIRL) {
-            if (s->swirl) gpu_overlay_sampled(s->g, f, pass, s->swirl, s->g->repeat_sampler, NULL, l->uv, 3, 0);
-        } else if (l->image < TC_MENU_MAX_LAYERS && s->images[l->image])
-            gpu_overlay_sampled(s->g, f, pass, s->images[l->image], s->g->repeat_sampler, NULL, l->uv, 3, 0);
+            if (s->swirl) gpu_overlay_sampled(s->g, f, pass, s->swirl, s->g->repeat_sampler, corners, l->uv, 3, 0);
+        } else if (l->image < MENU_MAX_IMAGES && s->images[l->image])
+            gpu_overlay_sampled(s->g, f, pass, s->images[l->image], s->g->repeat_sampler, corners, l->uv, 3, 0);
     }
     quads = tc_menu_quad_list(s->m, &n);
     for (k = 0; s->atlas && k < n; k++) {

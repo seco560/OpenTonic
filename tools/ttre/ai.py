@@ -143,6 +143,33 @@ SE_NODE_TYPES = {18: 33}  # the SE's channel (module) reference is node type 18;
 _se_map = None
 
 
+_se_texts = None
+
+
+def se_text_index(k):
+    """The Special Edition's text number k (its GAME.DSC's string files in order: Menus.txt, Game.txt, CdtStd.txt,
+    CdtNme.txt, SaveName.txt) -> retail game.dsb's record of the same name (what the core's texts are, hud.tthd); None
+    for a name retail has not (the SE's own strings: not exported yet)."""
+    global _se_texts
+    if _se_texts is None:
+        import re
+        from . import hud
+        from .sna import find_file
+        base = find_file('files/sources/se/GAMEDATA/TEXTS')
+        names = []
+        for f in ('Menus.txt', 'Game.txt', 'CdtStd.txt', 'CdtNme.txt', 'SaveName.txt'):
+            path = next((os.path.join(d, e) for d in (os.path.join(base, 'ENGLISH'), base) if os.path.isdir(d)
+                         for e in sorted(os.listdir(d)) if e.lower() == f.lower()), None)
+            if path:
+                text = open(path, 'rb').read().decode('latin-1')
+                names += re.findall(r'^\s*(?:NewStringLenght|NewUpperString|NewString)\(\s*"([^"]*)"', text, re.M)
+        retail = {}
+        for i, (name, _, _) in enumerate(hud.texts()):
+            retail.setdefault(name, i)
+        _se_texts = {i: retail[name] for i, name in enumerate(names) if name in retail}
+    return _se_texts.get(k)
+
+
 def se_translate(typ, param):
     """A Special Edition script node -> retail numbering: primitive indices through tools/exe/se_ai_map.tsv (the SE
     exe's tables matched to retail's by code, tools/exe/se_names.py), node types through SE_NODE_TYPES. Every SE
@@ -575,6 +602,16 @@ def zone_parts(d, g):
     return parts
 
 
+def zdm_zones(d, cs):
+    """A collide set's ZDM zones, in its list's order: their parts (zone_parts)."""
+    lv, zones = d.lv, []
+    e = lv.ptr(lv.ptr(cs, 8)) if cs and lv.ptr(cs, 8) else None
+    while e and len(zones) < 256:
+        zones.append(zone_parts(d, lv.ptr(e, 0xC)))
+        e = lv.ptr(e)
+    return zones
+
+
 def zdm_sets(d, perso, n_states):
     """Ed's mechanics collision body per state: (list of distinct sets of parts [(cx, cy, cz, r, flags, element type
     7 sphere / 5 point), ...] (zone_parts), per-state set index or 0xFFFF). Perso +0x14 = collide set {ptr ZDD list, ptr ZDE list, ptr ZDM list, ptr ZDR list (0 for Ed),
@@ -595,10 +632,7 @@ def zdm_sets(d, perso, n_states):
         return ([[(0.0, 0.0, 0.0, max(r, 0.0), 0, 7 if r > 0 else 5, 1.0, 1.0)]], [0] * n_states)
     if not cs or not lv.ptr(cs, 8) or not lv.ptr(cs, 0x18):
         return [], [0xFFFF] * n_states
-    zones, e = [], lv.ptr(lv.ptr(cs, 8))
-    while e and len(zones) < 256:
-        zones.append(zone_parts(d, lv.ptr(e, 0xC)))
-        e = lv.ptr(e)
+    zones = zdm_zones(d, cs)
     sets, per_state, e = {}, [0xFFFF] * n_states, lv.ptr(lv.ptr(cs, 0x18))
     while e:
         st, act = un('I', e, 0x10)[0], lv.ptr(e, 0xC)
@@ -623,15 +657,19 @@ def launch_row(d, ar, value):
     inactive, is put on the channel whose id is value >> 8 at this frame, activated, and its mechanics started) as the
     SNDS row's event: LAUNCH_EVENT | the channel's index in the state's animation (its A3D channel order, as exported),
     or None when the animation has no such channel."""
-    a3 = d.lv.ptr(ar, 0x28) if ar else None
-    if not a3:
-        return None
-    try:
-        anim = d.read_a3d(a3)
-    except Exception:
-        return None
-    ids = [c[1] for c in anim.chans]
     cid = (value >> 8) & 0xFFFF
+    if d.se:  # no A3D: the channels of its first frame (level.SeAnim), their ids at +5
+        first, n = d.lv.ptr(d.lv.ptr(ar)) if ar and d.lv.ptr(ar) else None, d.un('B', ar, 6)[0] if ar else 0
+        recs = [d.lv.ptr(first, 4 * c) for c in range(n)] if first else []
+        ids = [d.un('B', r, 5)[0] if r else None for r in recs]
+    else:
+        a3 = d.lv.ptr(ar, 0x28) if ar else None
+        if not a3:
+            return None
+        try:
+            ids = [c[1] for c in d.read_a3d(a3).chans]
+        except Exception:
+            return None
     return LAUNCH_EVENT | ids.index(cid) if cid in ids and ids.index(cid) < 0x100 else None
 
 
@@ -842,7 +880,23 @@ def perso_dsg(d, perso, k):
 
 # Portal ops (reader: core/src/tc_ai.c, TC_AI_POP_*). Fixed 24-byte records { u8 op, u8 kind, u16 a, u32 b, u32 c,
 # f32 v[3] }.
-POP_GUARD, POP_SET, POP_FORCE, POP_FORCE_REFLEX, POP_COVER, POP_WAIT, POP_TELEPORT, POP_CAMERA, POP_LEVEL = range(1, 10)
+POP_GUARD, POP_SET, POP_FORCE, POP_FORCE_REFLEX, POP_COVER, POP_WAIT, POP_TELEPORT, POP_CAMERA, POP_LEVEL, POP_AIM = range(1, 11)
+
+# Port (2026-12-12, the user's playtest): where Totalski's spring stars land the skier, (x, y, z), and how far above the
+# higher end the flight tops out (POP_AIM, tc_mec_ski_aim). The stars' own vectors (dsg0..2, kept in the scripts) sent
+# him elsewhere than the original does; the user: each sends Ed forward a little, onto the ledge on the right (the first),
+# onto the speed-up arrow (the second), onto "a nook up above ... more like a corridor" (the last). Found headless in
+# the port's collision:
+#   SYM_ressort1 (end of the green cave): the ledge 47 units on, level with the star, past a 30-unit drop; the route
+#     goes on down the ramp to its left. A lower flight (rise 6) clips the ledge's edge.
+#   SYM_GenRessort03 (the floating platform): NBD_HurryBen, 78 units on and 117 down.
+#   SYM_ressortSecret (after the last fall): the corridor is a raised strip 36 units over the route, 85 on and 47 down,
+#     with a speed-up arrow on it (SYM_hurryup4): it carries him over the hole the route drops into (SYM_Gentrou12)
+#     and back onto the route past it. Rises 8 to 12 land on the arrow; lower falls short into the hole, higher
+#     meets the rock slab leaning over the star.
+SKI_STAR_AIMS = {'sym_ressort1': ((513.2, -333.0, -1052.8), 10.0),
+                 'sym_genressort03': ((466.9, -358.0, -2462.9), 6.0),
+                 'sym_ressortsecret': ((452.5, -630.0, -2771.5), 10.0)}
 PORTAL_CAST = 2  # PORT flags: the record's perso runs in the cast (cast.portal_ids); core TC_AI_PORTAL_CAST
 
 
@@ -1145,6 +1199,9 @@ def ski_portals(ai, strings):
                 ops = [(POP_SET, 0, 41, 0, 0, (0, 0, 0)), (POP_SET, 0, 0, int(num(4)) & 0xFFFFFFFF, 0, (0, 0, 0)),
                        (POP_SET, 0, 26, 1, 0, (0, 0, 0)), (POP_SET, 3, 27, 0, 0, (float(num(0)), float(num(1)), float(num(2)))),
                        (POP_SET, 3, 46, 0, 0, (0, 0, 0)), (POP_SET, 0, 41, 1, 0, (0, 0, 0))]
+                aim = SKI_STAR_AIMS.get(inst.lower()) if lv.name.lower() == 'totalski' else None
+                if aim:
+                    ops.append((POP_AIM, 0, 0, 0, struct.unpack('<I', struct.pack('<f', aim[1]))[0], aim[0]))
                 radius = num(3)
             if radius > 0:
                 rows = (m[0:3], m[4:7], m[8:11])
@@ -1627,6 +1684,16 @@ def export(ai, path, behaviours=None, main_buttons=None, tables=False, perso_ids
         if t == 31 and ref and not d.se:  # a font (Proc_DisplayString ...): its rank in the fix's list (hud.tthd FONT)
             from .hud import font_index
             got = font_index(d.lv).get(ref)
+            if got is not None:
+                return got
+        if t == 31 and ref and d.se:  # the Special Edition's: retail's font of the same name (FixFont, FontEd ...)
+            from .hud import font_records, retail_font_rank
+            name = dict(font_records(d.lv)).get(ref)
+            got = retail_font_rank(name) if name else None
+            if got is not None:
+                return got
+        if t == 30 and d.se:  # a text: the Special Edition's own numbering -> retail game.dsb's record of that name
+            got = se_text_index(n.param)
             if got is not None:
                 return got
         if t == 27 and ref:  # a sector (Proc_TranslateSector ...): its index in the .ttlv SECT

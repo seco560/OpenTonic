@@ -554,3 +554,27 @@ def big_letters(text, w=1024, h=192, seed=53):
         k = 0.75 + 0.25 * (1 - y / h)
         return (250 * k, 246 * k, 236 * k, 255)
     return _px(w, h, fn)
+
+
+def cd(w=512):
+    """A compact disc's playing side, seen square on (2026-12-12: the Special Edition's own was 64 x 64, keyed on black,
+    blurry and holed): silver with a rainbow sheen sweeping round it, fine grooves, a clear hub with its rings, a bright
+    rim. The mesh (crazytown.cd_mesh) cuts the disc and its hole out: no transparency needed."""
+    import colorsys
+
+    def fn(x, y):
+        u, v = (x + 0.5) / w * 2 - 1, (y + 0.5) / w * 2 - 1
+        r, a = math.hypot(u, v), math.atan2(v, u)
+        if r > 0.985:  # the rim
+            return 225, 228, 235, 255
+        if r < 0.36:  # the hub: clear plastic over the mirror's inner edge, two moulded rings
+            k = 196 - 24 * r + (34 if 0.29 < r < 0.305 or 0.2 < r < 0.212 else 0) - (26 if 0.335 < r < 0.36 else 0)
+            return k, k + 3, k + 8, 255
+        sheen = 0.5 + 0.5 * math.cos(2 * (a - 0.6))  # the light's two sweeps across it
+        hue = (a / math.pi + 0.35 * r) % 1.0
+        cr, cg, cb = colorsys.hsv_to_rgb(hue, 0.55, 1.0)
+        groove = 0.94 + 0.06 * math.sin(r * 420)
+        base = 0.62 + 0.25 * (1 - sheen)
+        mix = 0.15 + 0.6 * sheen ** 2
+        return tuple(255 * groove * (base * (1 - mix) + c * mix) for c in (cr, cg, cb)) + (255,)
+    return _px(w, w, fn)

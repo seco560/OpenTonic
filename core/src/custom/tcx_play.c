@@ -25,6 +25,9 @@ struct tcx_play {
     bool start_text;             /* the skier waits at the start: the start text shows ... */
     bool jumped;                 /* ... until the player presses Jump there (he takes a moment to leave the start) */
     float time;                  /* seconds, for the start text's blink */
+    float clock;                 /* a course's clock: seconds of this run (tcx_update) */
+    bool clock_on, clock_done;   /* it runs (he has left the start); it stopped in the finish */
+    uint32_t record_ms;          /* the app's best time for the course (tcx_host.record_ms), 0 none */
 };
 
 /* The start text (the game's own, as Totalski's scripts show it, tools/ttre/hud.py; core/tests/hudcheck.c checks text
@@ -32,6 +35,11 @@ struct tcx_play {
 #define START_TEXT 0x250u
 #define START_TEXT_Y -2.4f
 #define START_BLINK 0.3f
+/* a course's clocks, as skymap's skier shows the wild canyon's (WSki, Proc_DisplayChrono slots 0 and 1) */
+#define CLOCK_TEXT 5u        /* IA_CHRONOVALUE: this run's */
+#define CLOCK_Y -2.8f
+#define RECORD_TEXT 6u       /* IA_CHRONOVALUE2: the record */
+#define RECORD_Y -3.2f
 /* the invisible walls' floor: slick and a soft bounce, as SSX's props' steep faces (tools/ttre/ssx.py WALL_FLOOR) */
 static const tc_floor WALL_FLOOR = {0.0f, 0.5f};
 
@@ -106,17 +114,58 @@ bool tcx_course_end(const tcx_play *x, tc_vec3 *end) {
 
 const char *tcx_prompt(const tcx_play *x) { return x && x->prompting ? TCX_FINISH_PROMPT : NULL; }
 
-bool tcx_hud_slot(const tcx_play *x, tc_ai_hud_slot *slot) {
-    if (!x || !x->start_text || fmodf(x->time, 2 * START_BLINK) >= START_BLINK) return false;
-    memset(slot, 0, sizeof(*slot));
-    slot->kind = TC_AI_HUD_STRING;
-    slot->active = 1;
-    slot->backdrop = 1;
-    slot->font = 0xFF;
-    slot->text = START_TEXT;
-    slot->frames = -1;
-    slot->y = START_TEXT_Y;
-    return true;
+static uint32_t clock_ms(float seconds) {
+    double ms = (double)seconds * 1000.0 + 0.5;
+    return ms < 1 ? 1 : ms > 5999990.0 ? 5999990u : (uint32_t)ms; /* the game's "%02d:%02d:%02d" holds 99:59:99 */
+}
+
+static tc_ai_hud_slot hud_slot(uint8_t kind, uint16_t text, float y, int32_t value) {
+    tc_ai_hud_slot s;
+    memset(&s, 0, sizeof(s));
+    s.kind = kind;
+    s.active = 1;
+    s.font = 0xFF;
+    s.text = text;
+    s.frames = -1;
+    s.y = y;
+    s.value = value;
+    return s;
+}
+
+uint32_t tcx_hud_slots(const tcx_play *x, tc_ai_hud_slot *slots, uint32_t max) {
+    uint32_t n = 0;
+    if (!x) return 0;
+    if (n < max && x->start_text && fmodf(x->time, 2 * START_BLINK) < START_BLINK) {
+        slots[n] = hud_slot(TC_AI_HUD_STRING, START_TEXT, START_TEXT_Y, 0);
+        slots[n++].backdrop = 1;
+    }
+    if (!x->course) return n;
+    if (n < max && (x->clock_on || x->clock_done))
+        slots[n++] = hud_slot(TC_AI_HUD_CLOCK, CLOCK_TEXT, CLOCK_Y, (int32_t)clock_ms(x->clock));
+    if (n < max && x->record_ms) slots[n++] = hud_slot(TC_AI_HUD_CLOCK, RECORD_TEXT, RECORD_Y, (int32_t)x->record_ms);
+    return n;
+}
+
+/* A course's clock: reset while he waits at the start, running from the player's Jump there (the start's wait lasts a
+ * while longer as he sets off; held back or paused the clock stops), stopped when he first reaches the finish field,
+ * where a time better than the app's record (or the first) is handed out. */
+static void course_clock(tcx_play *x, const tcx_host *h, float step, tcx_events *out) {
+    if (!x->course) return;
+    x->record_ms = h->record_ms;
+    if (h->at_start && !x->jumped) {
+        x->clock = 0;
+        x->clock_on = x->clock_done = false;
+        return;
+    }
+    if (!x->clock_on && !x->clock_done) x->clock_on = true;
+    if (!x->clock_on) return;
+    if (!h->held_back) x->clock += step;
+    if (tcx_course_in_finish(x->course, h->player->position)) {
+        uint32_t ms = clock_ms(x->clock);
+        x->clock_on = false;
+        x->clock_done = true;
+        if (!h->record_ms || ms < h->record_ms) out->record_ms = ms;
+    }
 }
 
 /* A course's finish: the prompt in its field; Shoot there (press: a fresh one) covers the screen, then (covered) the way
@@ -196,6 +245,7 @@ bool tcx_update(tcx_play *x, const tcx_host *h, float dt, tcx_events *out) {
     x->start_text = h->at_start && !x->jumped;
     if (!(h->held & RIDE_ACTION)) x->action_held = false;
     if (!(h->held & FINISH_SHOOT)) x->shoot_held = false;
+    course_clock(x, h, step, out);
     finish(x, h, (h->held & FINISH_SHOOT) && !x->shoot_held && !h->held_back && !h->paused, out);
     press = (h->held & RIDE_ACTION) && !x->action_held && !h->held_back && !h->paused;
     if (out->cover) return false;

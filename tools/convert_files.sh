@@ -274,6 +274,17 @@ else echo "== intro movie: current (skip)"; fi
 
 fi  # retail
 
+# ---- 5g. the Special Edition's sound effects and music: its own banks, its rows at the end of events.tsv, its themes as
+# audio/music/se_*.wav (tools/ttre/se_sound.py; docs/SE.md "Music"). After 5a, which writes that file anew and leaves
+# them out ----
+if [ "$SE" = 1 ] && [ -d "$SE_SRC/GAMEDATA" ] && has vgmstream-cli; then
+  if outdated se-sound "$OUT/audio/sfx/events.tsv" se_sound || ! grep -q "$(printf '\t')se[0-9]*_" "$OUT/audio/sfx/events.tsv"; then
+    echo "== special edition: sound effects and music"
+    if python3 -m tools.ttre.se_sound "$OUT/audio/sfx"; then record se-sound
+    else echo "special edition sound effects: failed (skipped)" >&2; fi
+  else echo "== special edition: sound effects current (skip)"; fi
+fi
+
 # ---- 6. app icon ----
 if [ ! -e "$SRC/icon_ED.ICO" ]; then echo "== icon: $SRC/icon_ED.ICO not found (optional, skip)"
 elif ! has ffmpeg; then echo "== icon: ffmpeg not found (optional, skip)"

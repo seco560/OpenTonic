@@ -92,9 +92,14 @@ def _cstr(loc):
 
 
 def font_records(lv):
-    """The fonts of fix.sna in list order: [(record location, name)]."""
-    i = lv.fix.data.find(speech.FONT)
-    rec = (lv.fix, i - 0x2C)
+    """The fonts of fix.sna in list order: [(record location, name)]. The list is found from FontLips' record; the
+    Special Edition's fix has none, so from its FixFont's there."""
+    i, head = lv.fix.data.find(speech.FONT), 0x2C
+    if i < 0:  # the Special Edition's record: the same links and name pointer, its own copy of the name at +0x24
+        i, head = lv.fix.data.find(b'FixFont\0'), 0x24
+    if i < 0:
+        return []
+    rec = (lv.fix, i - head)
     out, cur = [], rec
     while cur and cur not in out:
         out.append(cur)
@@ -104,6 +109,18 @@ def font_records(lv):
         out.insert(0, cur)
         cur = lv.ptr(cur, 4)
     return [(r, _cstr(lv.ptr(r, 0xC) or (r[0], r[1] + 0x2C))) for r in out]
+
+
+_retail_ranks = None
+
+
+def retail_font_rank(name):
+    """A font's rank in retail's list (hud.tthd FONT, what the core draws with) by its name; None when retail has none
+    of that name (the Special Edition's fonts are found there by name: docs/SE.md "Texts and fonts")."""
+    global _retail_ranks
+    if _retail_ranks is None:
+        _retail_ranks = {n: k for k, (_, n) in enumerate(font_records(sna.Level(LEVELS, 'bar')))}
+    return _retail_ranks.get(name)
 
 
 def font_index(lv):

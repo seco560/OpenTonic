@@ -604,7 +604,7 @@ idles, run (default on keyboard) / walk (Shift), start/stop transitions, jump/ai
    end); flight (card type 5) too ("Flight").
 3. **Rest of the moveset through the AI:** Shoot (Q) / Lateral (C) / pogo / fly need their effects: channel
    hide/show (PROC_120/121, props like the stick), meta-actions other than ChangeStateAndWait (11, 12, 19, 21, 40
-   finish at once now), collision probes (PathBlocked? is always false), touched objects, zones. Unimplemented
+   finish at once now), collision probes (PathBlocked? was always false until 2026-12-11), touched objects, zones. Unimplemented
    primitives are counted in tc_ai_perso.unknown (aicheck prints them): FUNC_95/164, PROC_16/35/212-214/290, META_6.
 4. **Gamepad (done 2026-10-25):** tc_viewer_set_move_stick feeds the left stick to tc_ed_ai_step as the game's own
    stick (the scripts' thresholds and walk-to-run pace; headless: a 0.35 push 2.9 u/s, 0.5 4.1, 0.85 10, full 12 =
@@ -1021,7 +1021,7 @@ This was the simple demo I thought of making that eventually spiraled into remak
 - **Status (bar, scripted keys, fake ground contact):** init B63 -> B0 -> idle B87; up -> B88 via transition state
   158 into run (10); release -> idle via 159; SpeedUp + up -> walk (9 then 1); jump -> B85 -> B89 (state 43 air)
   -> land (41) -> idle; left -> turn; stick forward -> turn back; Action -> stick attack B72/B69 (128/129).
-  Stubbed (constant answers): collision probes (PathBlocked false), materials, zones (ZoneTest true), touched
+  Stubbed (constant answers): collision probes (PathBlocked false; modelled since 2026-12-11 for the cast), materials, zones (ZoneTest true), touched
   objects, GlobalFlag (abilities: all on), sounds, channel effects. Not implemented (counted in
   tc_ai_perso.unknown): FUNC_95/164, PROC_16/35/41/212-214/290, META_6.
 - **C2, viewer integration (same day):**
@@ -1179,6 +1179,31 @@ This was the simple demo I thought of making that eventually spiraled into remak
   capture-only portals (ai.ski_portals). ProposalVecA queues no request; on a type 2 card the port takes a freshly
   written non-zero vector as one 1/30 s frame of mode 10 (the skier's own jump button uses the same layout,
   (0, -70000, 10000)): spring ressort1 ~45 u/s up, 30-40 units high. The exe's routing of it is not decoded.
+  **Decoded 2026-12-12:** the take-off animation's own event type 1 (GAM_00436910 case 1: a mechanics request, mode =
+  its value) asks for mode 10: state 217 (the star) at frame 0, state 125 (the jump button, through 135) at frame 12.
+  DNM_RequestSki mode 10 then pushes [1] x direction [7..9] + [2] x board y, jumps [3] x board z (report cleared); the
+  forces go into the frame's list, dv = sum F x (1.0 / mass 150) x dt (FUN_004c9560), then |v| is capped at the
+  card's +0x14 (the star states' card 0x3c393c: 55; riding 70), then the move. The port's "freshly written vector,
+  taken at once" stand-in is removed: it launched the jump button twice (at the press and at frame 12); the stars'
+  request falls on the same frame, so they were not doubled. The stars (SYM_Gen_Ressort, dsg0..4): ressort1 (end of
+  the green cave) (0, -100000, 300000); GenRessort03 (the floating platform, waits for contact) (0, -80000, 150000);
+  ressortSecret (after the last fall) (-40000, -40000, 1500000): its dv ~333 u/s up is capped to 55 overall, so most
+  of the forward speed goes. The user (2026-12-12): the original launches "completely differently", the last two
+  wonky. Every step above matches the port as read; what differs in the original is not found yet.
+  **Aimed, later that day (a port choice, the user: "calculate the jump curve such that Ed lands where he has to"):**
+  each star's capture also gives the skier a landing spot (.ttai portal op 10, TC_AI_POP_AIM: ai.py SKI_STAR_AIMS).
+  At the take-off (the mode 10 jump, c.jumped) the ski mechanics replace the velocity with tc_mec_ski_aim's: the flight
+  as tc_mec_ski_velocity flies it (gravity env g x card +0x34 x +0x40, about 58.9 u/s^2; |v| capped at +0x14, 55),
+  topping out `rise` above the higher end, the horizontal speed by bisection; the board turns to the flight. The aim
+  waits 2 s for the take-off. Headless (probe `skiaim X Y Z RISE` sets one by hand): ressort1 lands Ed on the ledge
+  47 units on (0.25 off; rise 10, a lower arc clips its edge) and he rides on down the ramp on its left;
+  GenRessort03 brings him down through NBD_HurryBen 78 on and 117 down (0.3 off) and the arrow fires (B12);
+  ressortSecret: the user's "nook up above ... more like a corridor" is a raised strip 36 units over the route, 85 on
+  and 47 down, with a speed-up arrow on it (SYM_hurryup4): Ed lands on the arrow, it fires (B12), and the strip
+  carries him over the hole the route drops into (SYM_Gentrou12) and back onto the route past it. Rises 8 to 12 work
+  (10 chosen), from anywhere on the star; lower falls short into the hole, higher meets the rock slab leaning over
+  the star (which the exe's vector sent him into, bouncing). The stars' vectors stay in the scripts unused by the
+  flight.
   Their flat decal quads (2 triangles facing up, also the red direction arrows further down) were collision and
   stopped or slowed the skier: `LevelData.collision(skip_decals=True)` for skier levels drops them.
 - Not done: floor mat[0] is not exported (taken as 1, its value on the snow), contact type 3 and mode 20, rebound (mat[1]) on

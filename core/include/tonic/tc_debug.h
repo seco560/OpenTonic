@@ -1,5 +1,6 @@
 /* The debug menu (port; docs/ENGINE.md "The debug menu"): the game's progress flags at a glance, what uses each, and
- * switches for them. Two pages: the powers (the masks the scripts use) and the 31 save values. Next to the chosen flag,
+ * switches for them. Two pages: the powers (the masks the scripts use) and the 31 save values, each named (the bees, Doc's
+ * six things, each level's tings and spades: what the inventory shows, F1), with actions to fill them. Next to the chosen flag,
  * the characters whose scripts test, give or take it: the converter's survey (tools/ttre/progress.py, progress.ttpg).
  *
  * All of it lives here: the state, the moves, and the picture, drawn on the CPU in a built-in 8x8 font. A frontend only
@@ -32,7 +33,11 @@ enum { TC_DEBUG_ROW_PAGE = 0, TC_DEBUG_ROW_FLAGS = 1 };
 uint32_t tc_debug_row_count(uint32_t page);
 /* Rows after a page's flags, in order. */
 enum { TC_DEBUG_ACT_ALL_ON, TC_DEBUG_ACT_STORY_START, TC_DEBUG_ACT_SCOPE, TC_DEBUG_ACT_RELOAD, TC_DEBUG_POWER_ACTIONS };
-enum { TC_DEBUG_ACT_ZERO, TC_DEBUG_ACT_VALUE_SCOPE, TC_DEBUG_ACT_VALUE_RELOAD, TC_DEBUG_VALUE_ACTIONS };
+enum { TC_DEBUG_ACT_ZERO, TC_DEBUG_ACT_DOC_FULL, TC_DEBUG_ACT_BONUS_FULL, TC_DEBUG_ACT_VALUE_SCOPE, TC_DEBUG_ACT_VALUE_RELOAD,
+       TC_DEBUG_VALUE_ACTIONS };
+/* What a save value is (the bees; Doc's six things; a level's tings, its spades in the next: its World perso's slot, read
+ * from the exports), e.g. "cock01 spades"; "" for one not known. */
+const char *tc_debug_value_name(uint32_t slot);
 
 /* One row of the survey: a model's scripts in a level ("*": a perso of the fix, in every level) hold `calls` calls of
  * this use with this key, over `instances` persos. */

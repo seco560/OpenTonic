@@ -140,6 +140,8 @@ void tc_level_free(tc_level *level) {
         tc_zde_set_free(&level->cast.collides[i].zde);
     }
     tc_free(level->cast.collides);
+    for (i = 0; level->cast.probes && i < level->cast.probe_count; i++) tc_free(level->cast.probes[i].zones);
+    tc_free(level->cast.probes);
     tcx_level_free(level->custom);
     level->custom = NULL;
     tc_free(level->cast.families);
@@ -460,14 +462,15 @@ void tc_zde_set_free(tc_zde_set *z) {
 const tc_cast_collide tc_cast_no_collide = {-1.0f, 0, 0, 0, NULL, 0, NULL, {0, 0, NULL, 0, NULL, NULL}};
 
 /* A ZDM body list (cast.py collide_block): u16 n_bodies, u16 0, n_bodies x { u16 n, u16 0, n x sphere }. */
-static void read_bodies(tc_cast_collide *k, reader *r) {
+static tc_ai_sphere_set *read_bodies(reader *r, uint16_t *count) {
+    tc_ai_sphere_set *bodies;
     uint32_t j;
-    k->body_count = rd_u16(r);
+    *count = rd_u16(r);
     (void)rd_u16(r);
-    k->bodies = (tc_ai_sphere_set *)rd_array(r, k->body_count, sizeof(tc_ai_sphere_set), 4);
-    if (!k->bodies) k->body_count = 0;
-    for (j = 0; j < k->body_count && !r->error; j++) {
-        tc_ai_sphere_set *b = &k->bodies[j];
+    bodies = (tc_ai_sphere_set *)rd_array(r, *count, sizeof(tc_ai_sphere_set), 4);
+    if (!bodies) *count = 0;
+    for (j = 0; j < *count && !r->error; j++) {
+        tc_ai_sphere_set *b = &bodies[j];
         uint16_t m = rd_u16(r), q;
         (void)rd_u16(r);
         for (q = 0; q < m && !r->error; q++) {
@@ -483,6 +486,24 @@ static void read_bodies(tc_cast_collide *k, reader *r) {
             sp.grip = rd_f32(r);
             if (b->count < TC_AI_MAX_SPHERES) b->spheres[b->count++] = sp;
         }
+    }
+    return bodies;
+}
+
+/* .ttlv CPRB (tools/ttre/cast.py probes_chunk): after CAST. */
+static void read_cprb(tc_cast_data *c, reader *r) {
+    uint32_t i, n = rd_u16(r);
+    (void)rd_u16(r);
+    c->probes = (tc_cast_probes *)rd_array(r, n, sizeof(tc_cast_probes), 4);
+    c->probe_count = c->probes ? (uint16_t)n : 0;
+    for (i = 0; i < c->probe_count && !r->error; i++) c->probes[i].zones = read_bodies(r, &c->probes[i].count);
+    n = rd_u16(r);
+    (void)rd_u16(r);
+    for (i = 0; i < n && !r->error; i++) {
+        uint16_t id = rd_u16(r), set = rd_u16(r);
+        uint32_t k;
+        for (k = 0; k < c->count && set < c->probe_count; k++)
+            if (c->entries[k].id == id) c->entries[k].probes = &c->probes[set];
     }
 }
 
@@ -556,7 +577,7 @@ static void read_cmcs(tc_cast_data *c, reader *r) {
         q->body = (uint16_t *)rd_array(r, q->state_count, 2, 2);
         if (!q->body) q->state_count = 0;
         for (j = 0; j < q->state_count; j++) q->body[j] = rd_u16(r);
-        read_bodies(q, r);
+        q->bodies = read_bodies(r, &q->body_count);
         for (j = 0; j < q->state_count; j++)
             if (q->body[j] != 0xFFFF && q->body[j] >= q->body_count) q->body[j] = 0xFFFF;
         tc_zde_set_read(&q->zde, r);
@@ -1034,6 +1055,14 @@ tc_result tc_level_load(tc_level *level, const uint8_t *data, size_t size) {
         goto fail;
     }
 
+    if (chunk_need(&cs, "CPRB", r)) { /* optional: the ZDM lists COND 30 sweeps (no perso of Retail's cast asks it) */
+        read_cprb(&level->cast, r);
+        if ((e = chunk_end(r)) != TC_OK) {
+            tc_level_free(level);
+            return e;
+        }
+    }
+
     if (chunk_need(&cs, "PCOL", r)) { /* optional: older files have the persos' collision in COLL */
         read_pcol(&level->pcol, r);
         if ((e = chunk_end(r)) != TC_OK) goto fail;
@@ -1096,6 +1125,22 @@ tc_result tc_level_load(tc_level *level, const uint8_t *data, size_t size) {
             if (i < level->sectors.count && list) {
                 level->sectors.sectors[i].sound_muted = list;
                 level->sectors.sectors[i].sound_muted_count = m;
+            } else
+                tc_free(list);
+        }
+        if ((e = chunk_end(r)) != TC_OK) goto fail;
+    }
+
+    if (chunk_need(&cs, "SSEV", r)) { /* optional: the sectors' sound events (absent: none; the SE's music) */
+        n = rd_u16(r);
+        (void)rd_u16(r);
+        for (i = 0; i < n && !r->error; i++) {
+            uint16_t m = rd_u16(r);
+            uint16_t *list = (uint16_t *)rd_array(r, 2u * m, sizeof(uint16_t), 2);
+            for (k = 0; list && k < 2u * m; k++) list[k] = rd_u16(r);
+            if (i < level->sectors.count && list) {
+                level->sectors.sectors[i].sound_events = list;
+                level->sectors.sectors[i].sound_event_count = m;
             } else
                 tc_free(list);
         }

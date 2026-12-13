@@ -65,6 +65,9 @@ static uint32_t hash_globals(const tc_ai_globals *g) {
     h = tc_hash64(h, &g->checkpoint, sizeof g->checkpoint);
     h = hash_u32(h, (uint32_t)g->cam_mode);
     h = hash_u32(h, g->cam_serial);
+    h = hash_u32(h, (uint32_t)g->cine.owner);
+    h = hash_u32(h, g->cine.owner_serial);
+    h = hash_u32(h, g->cine.main_camera.serial);
     return fold(hash_u32(h, g->vignette_serial));
 }
 
@@ -769,6 +772,7 @@ void tc_replay_pause(tc_replay *r, bool on) {
             h->scripts_eye = c->scripts_eye;
             h->has_cam_now = c->globals.has_cam_now;
             memcpy(h->cam_now, c->globals.cam_now, sizeof h->cam_now);
+            h->cine = c->globals.cine;
         }
         v->inspecting = true;
         return;
@@ -795,6 +799,7 @@ void tc_replay_pause(tc_replay *r, bool on) {
         c->scripts_eye = h->scripts_eye;
         c->globals.has_cam_now = h->has_cam_now;
         memcpy(c->globals.cam_now, h->cam_now, sizeof h->cam_now);
+        c->globals.cine = h->cine;
     }
 }
 

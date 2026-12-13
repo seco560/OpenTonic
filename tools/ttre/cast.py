@@ -40,7 +40,7 @@ CAST: u16 main_actor (the player's perso id: level perso k + 1, as perso nodes; 
       always-awake list, 8: on its run-first list: LevelData.engine_lists; 16: a scene's actor, SCENE; 32: TABLES;
       64: a spawnable template, SPAWN, out until instanced),
     u16 flags2 (1: a portal or level changer the cast runs, MOVES_MAIN: portal_ids, level_changer_ids; 2: a camera
-      director, DIRECTOR; 4: it has dynamics, DYNAMICS), f32 radius2 (raw
+      director, DIRECTOR; 4: it has dynamics, DYNAMICS; 8: a camera, its starting mode << 12, CAMERA), f32 radius2 (raw
       +0x2C), f32 world[12] (row-major 3x4),
     u16 n_zones, u16 0, [n_zones > 0: f32 inverse world[12]], n_zones x { u16 k (1-based ZDD zone of COND_13(Me, k, ..)),
       u16 n_prims, n_prims x { u32 kind (7 sphere: a centre, b.x radius; 8 box: a min, b max), f32 a[3], f32 b[3] } },
@@ -54,7 +54,8 @@ import struct
 from . import ai, se_ed
 
 # Since 2026-11-13 the camera directors (GenD_Cam) run: they pick the camera's shots (docs/CAMERA.md "The directors'
-# shots"). 'Camera': the fix camera's family (carota's IVP_Cam_Fixe, a level perso of it, writes nothing).
+# shots"). 'Camera': the fix camera's family (carota's IVP_Cam_Fixe, a level perso of it, writes nothing);
+# the Special Edition's camera persos are exported as cameras, flag TC_CAST2_CAMERA.
 EXCLUDED_FAMILIES = {'Camera', 'gen_cheatCode', 'gen_arche'}
 # The main actor and the cast (docs/ARCHITECTURE.md stage 5, 2026-11-19): every retail cast perso may force the player's
 # behaviour or reflex (PROC 237 / 238), write his dsgvars, place him and take the main character (PROC 4), as in the
@@ -110,6 +111,7 @@ SCENE = 16  # entry flag: core tc_level.h TC_CAST_SCENE
 MOVES_MAIN = 1  # entry flags2 (the u16 after flags): a portal or level changer (portal_ids, level_changer_ids); core
                 # TC_CAST2_MOVES_MAIN
 DYNAMICS = 4  # entry flags2: it has dynamics (_has_dynamics): the engine moves and places it; core TC_CAST2_DYNAMICS
+CAMERA = 8  # entry flags2: a camera of the level's own (camera_mode), with the mode it starts in << 12; core TC_CAST2_CAMERA
 DIRECTOR = 2  # entry flags2: a camera director (GenD_Cam: it picks the camera's shots); core TC_CAST2_DIRECTOR
 TALK = 128  # entry flag (TC_CAST_TALK): a hint scene's speaker: asleep until Ed talks to it
 # The hint scenes (docs/ENGINE.md "Walkable scenes"): a level of one speaker who tells the scene's own Ed a hint, then hands
@@ -151,8 +153,8 @@ LEVEL_CHANGERS_LEFT_OUT = {'NBD_TestAppuisurlatoucheStart'}
 
 
 def level_changer_ids(d):
-    """The level changers the cast runs (since 2026-11-13, after the portals): on the retail levels the fix Ed plays (as
-    portal_ids), every perso whose scripts change level or move the player (PROC 7 / 8 / 29; ChangeLevel,
+    """The level changers the cast runs (since 2026-11-13, after the portals; the Special Edition's since 2026-12-11: the
+    two Docs, Land's last scene): on the levels the fix Ed plays (as portal_ids), every perso whose scripts change level or move the player (PROC 7 / 8 / 29; ChangeLevel,
     ChangeMapAtPosition, the teleport), but not a light perso (PROC 283: LAIS), the skier's start (PROC 6 on the fix Ed),
     the scene's Ed, an excluded family or LEVEL_CHANGERS_LEFT_OUT: Land's sub-map passages and its falls to BigBoss,
     the canyon's retry, pyramide's teleporters, cavedoc's Doc (after the robot: back to sud0 before his house), sud0's
@@ -165,7 +167,7 @@ def level_changer_ids(d):
     player = d.player()
     fix = {x[0] for x in d.perso_in_fix if x and x[0]}
     fix_ed = d.perso_in_fix[0][0] if d.perso_in_fix else None
-    if not d.se and player and player == fix_ed:
+    if d.se or (player and player == fix_ed):
         for k, p in enumerate(d.persos()):
             if p.loc == player or p.loc in fix or not d.lv.ptr(p.loc, 0xC):
                 continue
@@ -198,6 +200,17 @@ def _calls(a, procs, fix=frozenset()):
     def walk(ns):
         return any(hit(n) or walk(n.children) for n in ns)
     return any(walk(s) for b in a.behaviours for s in b.scripts + ([b.schedule] if b.schedule else []))
+
+
+def camera_mode(d, loc):
+    """The mode (+0x98) a level perso's own camera record starts with (perso +0x10 -> cine, +4 -> the record), or None for a
+    perso that is no camera. Only the Special Edition's scripts give the view to one (PROC 161 ChangeCamera); Retail's
+    (carota's IVP_Cam_Fixe) are what is left of them, and stay out of its cast."""
+    if not d.se or d.perso_names(loc)[0] != 'Camera':
+        return None
+    cine = d.lv.ptr(loc, 0x10)
+    record = d.lv.ptr(cine, 4) if cine else None
+    return d.un('i', record, 0x98)[0] if record else None
 
 
 def select(d):
@@ -236,7 +249,7 @@ def select(d):
             a, reason = None, 'unreadable'
         if a is not None and not a.behaviours:
             reason = 'no behaviours'
-        elif a is not None and names[0] in EXCLUDED_FAMILIES:
+        elif a is not None and names[0] in EXCLUDED_FAMILIES and camera_mode(d, p.loc) is None:
             reason = names[0]
         elif a is not None and names[:3:2] in triggers:
             reason = 'trigger (TRIG)'
@@ -286,8 +299,9 @@ def load_cast_objects(d, perso, anims):
         d.load_objects(perso, ol, {o for a in anims.values() for t in a.objects for o in t if o is not None})
 
 
-def _states_block(d, a, keys, anim_index, snd_table):
-    from .sfx import sound_at
+def _states_block(d, a, keys, anim_index, sound_at):
+    """sound_at: (where a sound reference is, the address it holds) -> the core's event (_sound_resolver)."""
+    size, counter = (16, 0xA) if d.se else (20, 0xB)  # an animation event; its counter's start and reload (se_sound.py)
     lv, out = d.lv, b''
     for i, s in enumerate(a.states):
         nxt = lv.ptr(s, 0x28)
@@ -309,22 +323,32 @@ def _states_block(d, a, keys, anim_index, snd_table):
                 prohib.append(a.state_index[tgt])
             e = lv.ptr(e)
         sounds = []
-        ev = lv.ptr(ar, 8) if ar and not d.se else None  # the SE's animation events: not read (no A3D layout)
+        ev = lv.ptr(ar, 8) if ar else None
         n_ev = d.un('I', ar, 0xC)[0] if ev else 0
         for k in range(n_ev if n_ev < 256 else 0):  # as ai.export's SNDS
-            typ, value, frame = d.un('3I', ev, 20 * k)
-            first, period = d.un('2B', ev, 20 * k + 0xB)
-            snd = sound_at(snd_table, (ev[0], ev[1] + 20 * k + 4), value) if typ == 0 and value else None
+            typ, value, frame = d.un('2IH', ev, size * k)
+            first, period = d.un('2B', ev, size * k + counter)
+            snd = sound_at((ev[0], ev[1] + size * k + 4), value) if typ == 0 and value else None
             if typ == 2:  # the launch (ai.launch_row): rides with the sounds as LAUNCH_EVENT | channel index
                 snd = ai.launch_row(d, ar, value)
-            if snd is not None and (frame & 0xFFFF) <= n_frames:
-                sounds.append((frame & 0xFFFF, snd, first, period))
+            if snd is not None and frame <= n_frames:
+                sounds.append((frame, snd, first, period))
         anim = anim_index.get(keys[i], 0xFFFF)
         out += struct.pack('<hHBBBBHHHH', a.state_index.get(nxt, -1), n_frames, speed, flags, repeats, 0, anim,
                            len(trans), len(prohib), len(sounds))
         out += b''.join(struct.pack('<HH', *t) for t in trans) + b''.join(struct.pack('<H', x) for x in prohib)
         out += b''.join(struct.pack('<2H2BH', *r, 0) for r in sorted(sounds))
     return out
+
+
+def _sound_resolver(d):
+    """What names a level's sound references: (location, the address held there) -> the core's event, or None."""
+    from . import se_sound, sfx
+    if d.se:
+        at = se_sound.level_ids(d)
+        return lambda loc, held: at(sfx.mem_address(loc), held)
+    table = sfx.level_snd(d.lv.name)
+    return lambda loc, held: sfx.sound_at(table, loc, held)
 
 
 def _anim_block(a):
@@ -477,7 +501,7 @@ ZONES_HELD = {'IVP_la_catapultapette_du_doc'}
 
 
 def zones(d, loc, a, named=(), all_zones=True):
-    """The ZDD zones its scripts test with COND_13(Me, k, ...) (1-based k), every one when they test COND 15(Me, ..)
+    """The ZDD zones its scripts test with COND_13(Me, k, ...) or PROC_80(list, k) (1-based k), every one when they test COND 15(Me, ..)
     (Cond_CollidePersoAllZDDWithPersoAllZDD, GAM_AnyZoneHolds_004202c0: any of its zones; the tornados' push, marmite's
     pressure plates, pyramide's breaking platforms; not with all_zones False: ZONES_HELD), and those the cast names it by (named: named_zones()[loc]): [(k,
     primitives)] (ai.zdd_zone: spheres and boxes in the perso's axes; triangle zones are left out)."""
@@ -490,6 +514,8 @@ def zones(d, loc, a, named=(), all_zones=True):
                     ks.add(c[1].param)
                 if n.type == 1 and n.param == 15 and len(c) == 2 and c[0].type == 0 and c[0].param == 4:
                     ks.add(ALL_ZONES)
+                if n.type == 4 and n.param == 80 and len(c) == 2 and c[1].type == 12:
+                    ks.add(c[1].param)
     if ALL_ZONES in ks:
         ks.discard(ALL_ZONES)
         if all_zones:
@@ -536,8 +562,7 @@ def chunk(d, cast, prso_index, family_cache, donor_head=None, retail_ed=None):
             continue
         for ref, name in o.beh_names.items():
             behaviours.setdefault(ref, int(name[1:]) | (0x10000 if name[0] == 'R' else 0))
-    from .sfx import level_snd, sound_at
-    sounds = {} if d.se else level_snd(d.lv.name)  # the SE's own sound tables: not read
+    sound_at = _sound_resolver(d)
     persos = d.persos()
     spawn_locs = {t.loc for t in d.spawnables()}
     by_loc = {p.loc: p for p in persos + d.spawnables()}
@@ -579,7 +604,7 @@ def chunk(d, cast, prso_index, family_cache, donor_head=None, retail_ed=None):
         if fam not in families:
             keys, anims = family_cache.get(fam) or family_anims(d, a.states)
             anim_index = {k: i for i, k in enumerate(sorted(anims))}
-            fam_blocks.append(struct.pack('<HH', len(a.states), len(anims)) + _states_block(d, a, keys, anim_index, sounds)
+            fam_blocks.append(struct.pack('<HH', len(a.states), len(anims)) + _states_block(d, a, keys, anim_index, sound_at)
                               + b''.join(_anim_block(anims[k]) for k in sorted(anims)))
             families[fam] = len(families)
             row = []
@@ -598,8 +623,8 @@ def chunk(d, cast, prso_index, family_cache, donor_head=None, retail_ed=None):
         if fix and not fix[0](a, fix[1]):
             raise ValueError(f'{d.lv.name}: script fix {fix[0].__name__} found nothing to rewrite in {names[2]}')
         for n in a.nodes():  # the level's own sounds (sfx.level_snd): resolved here, by the node's address
-            if n.type == 34 and n.loc and not d.se:
-                n.event = sound_at(sounds, n.loc, n.param)
+            if n.type == 34 and n.loc:
+                n.event = sound_at(n.loc, n.param)
         if reader:
             main_buttons = reader.buttons(a)
             reader.translate(a)
@@ -643,7 +668,8 @@ def chunk(d, cast, prso_index, family_cache, donor_head=None, retail_ed=None):
         entries.append(struct.pack('<5H6B2BHf12f', pid, prso_index.get(loc, 0xFFFF), families[fam],
                                    0xFFFF if sector is None else sector, init_state, hp, hp_max, active, dead, mech,
                                    anim, init_type & 0xFF, flags, (MOVES_MAIN if pid in portal_ids(d) | level_changer_ids(d) else 0) |
-                                   (DIRECTOR if names[0] == 'GenD_Cam' else 0) | (DYNAMICS if _has_dynamics(d, loc) else 0),
+                                   (DIRECTOR if names[0] == 'GenD_Cam' else 0) | (DYNAMICS if _has_dynamics(d, loc) else 0) |
+                                   (0 if camera_mode(d, loc) is None else CAMERA | (camera_mode(d, loc) & 15) << 12),
                                    radius2, *world)
                        + zone_block + struct.pack('<I', len(body)) + body + b'\0' * (-len(body) % 4)
                        + struct.pack('<I', len(tables)) + tables + b'\0' * (-len(tables) % 4))
@@ -694,7 +720,7 @@ def chunk(d, cast, prso_index, family_cache, donor_head=None, retail_ed=None):
         listing.append('SE Ed, no retail counterpart (se_ed.py), uses left out: '
                        + ', '.join(f'{k} x{n}' for k, n in reader.left_out.most_common()))
     return (head + b''.join(fam_blocks) + b''.join(entries), listing,
-            mech_chunk(d, cards, fam_cards, fam_roots, list(sets), rows))
+            mech_chunk(d, cards, fam_cards, fam_roots, list(sets), rows), probes_chunk(d, cast, idx_of))
 
 
 def roots_block(d, states, keys):
@@ -733,9 +759,30 @@ def collide_block(d, perso, n_states):
         out = struct.pack('<f2B', -1.0, 0, 0)
     bodies, per_state = ai.zdm_sets(d, perso, n_states)
     out += struct.pack(f'<H{n_states}H', n_states, *per_state) + struct.pack('<HH', len(bodies), 0)
-    for zs in bodies:
-        out += struct.pack('<HH', len(zs), 0) + b''.join(struct.pack('<4f2H2f', *z[:4], z[4], z[5], z[6], z[7]) for z in zs)
-    return out + ai.zde_block(d, perso, n_states)
+    return out + b''.join(_body_block(zs) for zs in bodies) + ai.zde_block(d, perso, n_states)
+
+
+def _body_block(zs):
+    return struct.pack('<HH', len(zs), 0) + b''.join(struct.pack('<4f2H2f', *z[:4], z[4], z[5], z[6], z[7]) for z in zs)
+
+
+PROBE = 30  # COND 30, CollideMovingZDM(zone, offset)
+
+
+def probes_chunk(d, cast, idx_of):
+    """CPRB: the whole ZDM lists of the persos whose scripts ask COND 30 (core tc_cast_mec.c tc_cast_probe): u16 n_sets,
+    u16 0, n_sets x { u16 n_zones, u16 0, n_zones x { u16 n, u16 0, n parts as collide_block's bodies } }, u16 n_persos,
+    u16 0, n_persos x { u16 perso id, u16 set }. None where nobody asks (every retail level)."""
+    sets, rows = {}, []
+    for loc, _, a in cast:
+        if any(n.type == 1 and n.param == PROBE for n in a.nodes()):
+            zones = ai.zdm_zones(d, d.lv.ptr(loc, 0x14))
+            block = struct.pack('<HH', len(zones), 0) + b''.join(_body_block(zs) for zs in zones)
+            rows.append((idx_of[loc], sets.setdefault(block, len(sets))))
+    if not rows:
+        return None
+    return (struct.pack('<HH', len(sets), 0) + b''.join(sets) + struct.pack('<HH', len(rows), 0)
+            + b''.join(struct.pack('<HH', *r) for r in rows))
 
 
 def _has_dynamics(d, loc):

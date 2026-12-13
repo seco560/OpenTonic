@@ -293,6 +293,39 @@ void tc_mec_ski_enter(tc_mec_ski *s, float heading) {
 
 float tc_mec_ski_heading(const tc_mec_ski *s) { return atan2f(-s->y.x, s->y.y); }
 
+/* Horizontal distance flown before coming down through height `floor_z` (rising first), or -1 if he never does. */
+static float ski_flight_reach(float h, float vz, float floor_z, float gravity, float top, float dt) {
+    tc_vec3 v = tc_v3(h, 0, vz), p = tc_v3(0, 0, 0);
+    int frame;
+    for (frame = 0; frame < 600; frame++) {
+        float speed = tc_v3_length(v);
+        tc_vec3 next;
+        if (top > 0 && speed > top) v = tc_v3_scale(v, top / speed);
+        next = tc_v3_add(p, tc_v3_scale(v, dt));
+        if (v.z < 0 && next.z <= floor_z) return p.x + (next.x - p.x) * (p.z - floor_z) / (p.z - next.z);
+        p = next;
+        v.z -= gravity * dt;
+    }
+    return -1;
+}
+
+tc_vec3 tc_mec_ski_aim(tc_vec3 from, tc_vec3 to, float gravity, float top, float rise, float dt) {
+    tc_vec3 d = tc_v3(to.x - from.x, to.y - from.y, 0);
+    float reach = tc_v3_length(d), apex = fmaxf(from.z, to.z) + fmaxf(rise, 0) - from.z, vz, low = 0, high, h;
+    int k;
+    if (gravity <= 0 || dt <= 0) return tc_v3(0, 0, 0);
+    vz = sqrtf(2 * gravity * apex);
+    high = top > 0 ? top : 200;
+    for (k = 0; k < 40; k++) {
+        h = (low + high) / 2;
+        if (ski_flight_reach(h, vz, to.z - from.z, gravity, top, dt) < reach) low = h;
+        else high = h;
+    }
+    h = (low + high) / 2;
+    if (reach > 1e-4f) d = tc_v3_scale(d, h / reach);
+    return tc_v3(d.x, d.y, vz);
+}
+
 void tc_mec_ski_request(tc_mec_ski *s, const tc_ai_card *card, int mode, const float *proposal, tc_mec_contact *c,
                         tc_vec3 velocity) {
     float steer = 0, a = tc_ai_card_f32(card, 0x24), b = tc_ai_card_f32(card, 0x28), edge = tc_ai_card_f32(card, 0x2C);
