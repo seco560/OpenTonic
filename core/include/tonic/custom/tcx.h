@@ -6,7 +6,9 @@
  * `make CUSTOM=0` builds the core without it (TC_NO_CUSTOM: core/src/custom left out, the calls below inline no-ops, the
  * custom layer's chunks skipped), into build-nocustom: its checkall shows the game doesn't lean on any of it.
  *
- * So far: the cars of the imported levels (tcx_vehicle.h: a toy car Ed drives; the user, 2026-11-12); skies drawn round
+ * So far: the cars of the imported levels (tcx_vehicle.h: a toy car Ed drives; the user, 2026-11-12) and their seas
+ * (WATR: back on dry land out of them, 2026-12-14), and what makes a city of one (tcx_life.h, 2026-12-14: the car's
+ * sounds, a sea and birds to hear, a car radio, stunts, a checkpoint race, pedestrians, dusk); skies drawn round
  * the camera (TCX_FLAG_ROUND_CAMERA: the SSX courses'); the skier on those courses (tcx_ski_tick: a cruise push, a
  * lighter fall, a drag at speed, riding up steep faces); their ends (.ttai CRSE, 2026-11-16: the finish field with
  * its prompt and the way back, a boost out of a dip, invisible walls) and start text (tcx_hud_slot). */
@@ -20,6 +22,7 @@
 #include "../tc_cam.h"
 #include "../tc_mec.h"
 #include "../tc_main.h"
+#include "../tc_sound.h"
 #include "tcx_vehicle.h"
 
 #ifdef __cplusplus
@@ -43,7 +46,24 @@ typedef struct tcx_level {
     float ski_air_gravity;           /* SKIA's third value: off the snow his gravity times this (1: as the card has it) */
     float ski_drag_from, ski_drag;   /* SKIA's fourth and fifth (since 2026-11-16): faster than drag_from (u/s) on the
                                         snow, a drag of ski_drag per second on the excess; 0: none */
+    bool has_water;                  /* .ttlv WATR (tools/ttre/import_gltf.py --sea): the level's sea, f32 its height */
+    float water;
+    uint32_t ped_count;              /* .ttlv PEDS (tools/ttre/custom.py PEDESTRIANS): who walks the pavements */
+    tcx_ped_data *peds;
+    uint32_t race_count;             /* .ttlv RACE (custom.py RACES): the checkpoints, the start first, the finish last */
+    tc_vec3 *race;
+    uint16_t race_marker;            /* the perso that marks the next one (0xFFFF none) */
+    float race_marker_x, race_marker_y, race_marker_lift; /* its first pose's middle and how far its foot is below its
+                                                             origin (model units: custom.py ped_fit) */
 } tcx_level;
+
+/* What the host is told to play this frame: up to TCX_MAX_SOUNDS (tc_game_push_sound). Custom gameplay's own emitters
+ * (TC_SOUND_EMITTER_CUSTOM - k) are placed by tcx_sound_place every frame. */
+#define TCX_MAX_SOUNDS 8
+typedef struct tcx_sound {
+    uint16_t event;                  /* an events.tsv row: TCX_SOUND_BASE + a TCX_SND_* (tcx_life.h) */
+    tc_sound_source source;
+} tcx_sound;
 
 /* A play session's custom gameplay (opaque; tc_viewer_custom). */
 typedef struct tcx_play tcx_play;
@@ -69,6 +89,8 @@ typedef struct tcx_events {
     const char *level;               /* covered: on to this level (NULL: none) ... */
     const char *place, *camera_place; /* ... Ed and the camera at these places of it */
     uint32_t record_ms;              /* a run just reached the finish faster than record_ms (or the first): its time, ms */
+    uint32_t sound_count;            /* sounds to start this frame */
+    tcx_sound sounds[TCX_MAX_SOUNDS];
 } tcx_events;
 
 /* The prompt in a course's finish (tcx_prompt), and its key: Shoot, not Action, which slows the skier down (the user,
@@ -101,9 +123,10 @@ void tcx_ski_tick(const tcx_play *x, const tcx_level *l, tc_mec_ski *ski, tc_vec
 
 /* Made with the play session (NULL: the level has nothing custom, or out of memory); every call below takes NULL.
  * ai_data: the level's .ttai (its CRSE chunk: a course's end; NULL none). A course's invisible walls go into world
- * (tc_collision_add). */
+ * (tc_collision_add). variety: what the cars' random paints are picked by (the host's: a different number each play
+ * gives different paints). */
 tcx_play *tcx_play_create(const tc_level *level, const void *ai_data, size_t ai_size, tc_collision *world,
-                          struct tc_obstacles *obstacles, uint32_t perso_first);
+                          struct tc_obstacles *obstacles, uint32_t perso_first, uint32_t variety);
 void tcx_play_free(tcx_play *x);
 /* A frame, before the main character's: the cars move (the one Ed drives by the player's keys, the others coast), their
  * collision posed where they are; Action within reach of one gets Ed in. true: he just got in: the host hands the main
@@ -115,6 +138,10 @@ void tcx_play_free(tcx_play *x);
  * from the player's Jump at the start (without a start: from the first frame; held back or paused, it stops) until he first reaches the finish
  * field; then out->record_ms when that beats h->record_ms. */
 bool tcx_update(tcx_play *x, const tcx_host *h, float dt, tcx_events *out);
+/* Under a level's water (WATR; the imports' seas, which have no collision: the tunnels and seabeds under them stay
+ * walkable) by TCX_WATER_SINK, with no roof over him (tcx_sunk), Ed is put back on the last dry ground he stood on
+ * (tcx_dry), from tcx_update; the cars do the same themselves (TCX_VEHICLE_SINK). */
+#define TCX_WATER_SINK 1.2f
 /* The prompt to show this frame (TCX_FINISH_PROMPT), NULL none. */
 const char *tcx_prompt(const tcx_play *x);
 /* The HUD text slots to show this frame, at most max (returns how many): the start text (the game's "Press 'Jump' to
@@ -134,8 +161,23 @@ void tcx_camera_obstacles(tcx_play *x, bool on);
 /* A level perso it moves itself (a car): its world matrix now, and a channel's transform (channel -> perso). */
 bool tcx_perso_pose(const tcx_play *x, uint32_t perso, tc_mat34 *world);
 tc_mat34 tcx_perso_channel(const tcx_play *x, uint32_t perso, uint16_t channel);
+/* The texture part `part` of level perso `perso` is drawn with this play: a car's paint (tcx_vehicle.h), else `texture`
+ * (the part's own). */
+int32_t tcx_part_texture(const tcx_play *x, uint32_t perso, uint32_t part, int32_t texture);
 /* A tc_viewer_mesh the camera's sight test leaves out. */
 bool tcx_sight_skips(const tcx_play *x, uint32_t mesh);
+
+/* Custom gameplay's sound emitter k (tc_sound_source.emitter TC_SOUND_EMITTER_CUSTOM - k): where it is, its loudness
+ * (0..1, times the event's) and its pitch (1: as recorded). false: it is silent now (the host stops its voice). */
+bool tcx_sound_place(const tcx_play *x, uint32_t k, tc_vec3 *at, float *gain, float *pitch);
+/* A level perso custom gameplay animates itself (a pedestrian, the race's marker): the time its own animation is at
+ * (drawn as the level's persos are, at that time, posed by tcx_perso_pose). false: none of those. */
+bool tcx_perso_clock(const tcx_play *x, uint32_t perso, float *t);
+/* The frame's look (dusk, tcx_life.h): its fog, sky and brightness changed. */
+struct tc_view_frame;
+void tcx_frame_look(const tcx_play *x, struct tc_view_frame *frame);
+/* The next time of day (N, tc_viewer_next_daylight): day, dusk. false: the level has none to change. */
+bool tcx_next_daylight(tcx_play *x);
 
 /* For checks: a course's end (.ttai CRSE: where its racing line ends, in its finish field). false: none. */
 bool tcx_course_end(const tcx_play *x, tc_vec3 *end);
@@ -143,6 +185,8 @@ bool tcx_course_end(const tcx_play *x, tc_vec3 *end);
 uint32_t tcx_play_vehicle_count(const tcx_play *x);
 const tcx_vehicle *tcx_play_vehicle(const tcx_play *x, uint32_t i);
 const tcx_ride *tcx_play_ride(const tcx_play *x);
+/* Car i's paint this play (an index into its paints), TCX_VEHICLE_RANDOM_PAINT: it has none. */
+uint16_t tcx_play_vehicle_paint(const tcx_play *x, uint32_t i);
 
 #else /* TC_NO_CUSTOM: none of it */
 
@@ -160,8 +204,8 @@ static inline void tcx_ski_tick(const tcx_play *x, const tcx_level *l, tc_mec_sk
     (void)x, (void)l, (void)ski, (void)position, (void)velocity, (void)contacts, (void)card;
 }
 static inline tcx_play *tcx_play_create(const tc_level *level, const void *ai_data, size_t ai_size, tc_collision *world,
-                                        struct tc_obstacles *obstacles, uint32_t perso_first) {
-    (void)level, (void)ai_data, (void)ai_size, (void)world, (void)obstacles, (void)perso_first;
+                                        struct tc_obstacles *obstacles, uint32_t perso_first, uint32_t variety) {
+    (void)level, (void)ai_data, (void)ai_size, (void)world, (void)obstacles, (void)perso_first, (void)variety;
     return NULL;
 }
 static inline void tcx_play_free(tcx_play *x) { (void)x; }
@@ -169,6 +213,8 @@ static inline bool tcx_update(tcx_play *x, const tcx_host *h, float dt, tcx_even
     (void)x, (void)h, (void)dt;
     out->cover = false;
     out->level = out->place = out->camera_place = NULL;
+    out->record_ms = 0;
+    out->sound_count = 0;
     return false;
 }
 static inline const char *tcx_prompt(const tcx_play *x) { (void)x; return NULL; }
@@ -190,10 +236,23 @@ static inline tc_mat34 tcx_perso_channel(const tcx_play *x, uint32_t perso, uint
     return m;
 }
 static inline bool tcx_sight_skips(const tcx_play *x, uint32_t mesh) { (void)x, (void)mesh; return false; }
+static inline int32_t tcx_part_texture(const tcx_play *x, uint32_t perso, uint32_t part, int32_t texture) {
+    (void)x, (void)perso, (void)part;
+    return texture;
+}
 static inline bool tcx_course_end(const tcx_play *x, tc_vec3 *end) { (void)x, (void)end; return false; }
 static inline uint32_t tcx_play_vehicle_count(const tcx_play *x) { (void)x; return 0; }
 static inline const tcx_vehicle *tcx_play_vehicle(const tcx_play *x, uint32_t i) { (void)x, (void)i; return NULL; }
 static inline const tcx_ride *tcx_play_ride(const tcx_play *x) { (void)x; return NULL; }
+static inline uint16_t tcx_play_vehicle_paint(const tcx_play *x, uint32_t i) { (void)x, (void)i; return 0xFFFFu; }
+static inline bool tcx_sound_place(const tcx_play *x, uint32_t k, tc_vec3 *at, float *gain, float *pitch) {
+    (void)x, (void)k, (void)at, (void)gain, (void)pitch;
+    return false;
+}
+static inline bool tcx_perso_clock(const tcx_play *x, uint32_t perso, float *t) { (void)x, (void)perso, (void)t; return false; }
+struct tc_view_frame;
+static inline void tcx_frame_look(const tcx_play *x, struct tc_view_frame *frame) { (void)x, (void)frame; }
+static inline bool tcx_next_daylight(tcx_play *x) { (void)x; return false; }
 
 #endif
 

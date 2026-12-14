@@ -134,8 +134,8 @@ SSX_FINISH = [(f'ttlv/SSX_{title}', course) for course, title in SSX_COURSES]
 # folder) and a fresh extraction of the game's textures does not wipe them.
 MADE_TEXTURES = 'Imported/CustomArches'
 
-# (level under out, model under files/sources, paint (R, G, B), position, heading). The core drops a car onto the ground
-# below its position. Positions on an imported level (imports.py) are given at its scale 1 and scaled by the scale
+# (level under out, model under files/sources, paint (R, G, B), or None: a random one of vehicle.PALETTE each time the
+# level is played (the user, 2026-12-14), position, heading). The core drops a car onto the ground below its position. Positions on an imported level (imports.py) are given at its scale 1 and scaled by the scale
 # it was imported with (imports.applied_scale: 1 for a hand-made import).
 VEHICLES = [
     # Ed's car: the Mazda MX-5 (NB) mod for GTA III (replaces the Manana), in the parking lot where Ed stood at the end of
@@ -144,38 +144,375 @@ VEHICLES = [
      (-127.325, 641.63, -5.06258), 1.56694),
     # 30 more, parked round the city (user, 2026-11-12): street-level spots picked from the collision (scale 1) by a
     # scratch script: flat, level 14 x 14 open squares, no drop within 7, within 3 of the low end of the 120-unit area
-    # round them, spread by farthest-point sampling (none closer than ~140 to another), along the longer street axis
-    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', (73, 222, 149), (-912.45, 301.72, -7.28), 1.5708),
-    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', (72, 117, 229), (677.55, 369.72, -6.78), 3.1416),
-    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', (207, 83, 174), (23.55, -48.28, 0.43), 4.7124),
-    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', (49, 214, 82), (-686.45, 955.72, -10.9), 0.0),
-    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', (131, 110, 65), (393.55, 837.72, -7.8), 3.1416),
-    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', (223, 141, 158), (-432.45, 281.72, -9.04), 4.7124),
-    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', (73, 79, 146), (-660.45, 579.72, -7.14), 3.1416),
-    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', (130, 131, 26), (-316.45, 969.72, 19.09), 0.0),
-    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', (153, 97, 43), (305.55, 479.72, -5.04), 4.7124),
-    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', (155, 196, 83), (-76.45, 305.72, 0.43), 3.1416),
-    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', (191, 50, 107), (77.55, 861.72, -4.7), 4.7124),
-    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', (206, 234, 158), (-226.45, 61.72, -9.82), 4.7124),
-    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', (24, 47, 179), (657.55, 811.72, -8.05), 4.7124),
-    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', (103, 68, 125), (425.55, 243.72, -6.09), 4.7124),
-    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', (116, 95, 32), (-464.45, 769.72, -10.9), 0.0),
-    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', (33, 125, 211), (-670.45, 335.72, -7.14), 4.7124),
-    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', (181, 188, 91), (111.55, 621.72, -2.1), 1.5708),
-    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', (63, 130, 37), (171.55, 123.72, -4.57), 3.1416),
-    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', (71, 188, 188), (-476.45, 495.72, -8.36), 3.1416),
-    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', (163, 220, 39), (497.55, 443.72, -5.15), 4.7124),
-    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', (106, 173, 125), (127.55, 405.72, -4.57), 0.0),
-    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', (87, 78, 92), (431.55, 619.72, -5.26), 3.1416),
-    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', (76, 203, 186), (-16.45, 131.72, 0.43), 1.5708),
-    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', (53, 182, 20), (-40.45, 483.72, 0.43), 0.0),
-    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', (51, 162, 157), (-792.45, 463.72, -7.14), 3.1416),
-    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', (81, 174, 140), (-668.45, 745.72, 9.68), 3.1416),
-    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', (137, 141, 187), (-84.45, 845.72, -4.57), 4.7124),
-    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', (30, 129, 197), (-316.45, 805.72, -10.9), 3.1416),
-    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', (198, 56, 223), (-176.45, 199.72, 0.43), 3.1416),
-    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', (91, 186, 47), (-782.45, 245.72, -7.27), 1.5708),
+    # round them, spread by farthest-point sampling (none closer than ~140 to another), along the longer street axis;
+    # their paints random since 2026-12-14 (each had its own colour, but the shared .glb drew them all in the last one)
+    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', None, (-912.45, 301.72, -7.28), 1.5708),
+    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', None, (677.55, 369.72, -6.78), 3.1416),
+    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', None, (23.55, -48.28, 0.43), 4.7124),
+    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', None, (-686.45, 955.72, -10.9), 0.0),
+    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', None, (393.55, 837.72, -7.8), 3.1416),
+    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', None, (-432.45, 281.72, -9.04), 4.7124),
+    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', None, (-660.45, 579.72, -7.14), 3.1416),
+    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', None, (-316.45, 969.72, 19.09), 0.0),
+    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', None, (305.55, 479.72, -5.04), 4.7124),
+    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', None, (-76.45, 305.72, 0.43), 3.1416),
+    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', None, (77.55, 861.72, -4.7), 4.7124),
+    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', None, (-226.45, 61.72, -9.82), 4.7124),
+    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', None, (657.55, 811.72, -8.05), 4.7124),
+    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', None, (425.55, 243.72, -6.09), 4.7124),
+    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', None, (-464.45, 769.72, -10.9), 0.0),
+    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', None, (-670.45, 335.72, -7.14), 4.7124),
+    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', None, (111.55, 621.72, -2.1), 1.5708),
+    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', None, (171.55, 123.72, -4.57), 3.1416),
+    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', None, (-476.45, 495.72, -8.36), 3.1416),
+    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', None, (497.55, 443.72, -5.15), 4.7124),
+    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', None, (127.55, 405.72, -4.57), 0.0),
+    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', None, (431.55, 619.72, -5.26), 3.1416),
+    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', None, (-16.45, 131.72, 0.43), 1.5708),
+    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', None, (-40.45, 483.72, 0.43), 0.0),
+    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', None, (-792.45, 463.72, -7.14), 3.1416),
+    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', None, (-668.45, 745.72, 9.68), 3.1416),
+    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', None, (-84.45, 845.72, -4.57), 4.7124),
+    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', None, (-316.45, 805.72, -10.9), 3.1416),
+    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', None, (-176.45, 199.72, 0.43), 3.1416),
+    ('ttlv/LibertyCity2001', 'Vehicles/manana/manana.dff', None, (-782.45, 245.72, -7.27), 1.5708),
 ]
+
+
+# ---- a city's life (core/src/custom/tcx_life.h; the user, 2026-12-14: "make it feel a bit less dead") ----
+
+# Pedestrians (tcx_peds.c, .ttlv PEDS): the game's characters, each a copy of its record in a converted level (its
+# geometry, textures and first animation; no script, no collision), walked about the pavements round Ed by the core.
+# (donor level, instance in its _cast.txt, walking speed u/s, turn: rad from its model's front to local -Y, copies).
+# Picked (2026-12-14) from the retail casts for a looping first animation with little travel of its own (a walk or an
+# idle in place: the core moves them). Each is stood on its feet over its middle and shrunk to PED_HEIGHT at most
+# (ped_fit: its first pose's extent), so a big one (the clay sheep, Pedro) is still a passer-by.
+PED_HEIGHT = 2.6
+PED_KINDS = [  # (donor level, instance, walk state, stride, turn, copies)
+    ('pyramide', 'Gun_MomieEntree', 4, 3.1, 0.0, 2),       # a mummy
+    ('Land', 'LGE_Sluggy_1', 1, 0.15, 0.0, 2),             # a snail
+    ('cock01', 'HEG_SuzyFinCocktail', 0, 0.8, 0.0, 4),     # Suzy
+    ('death', 'SDO_GrogDM', 2, 4.25, 0.0, 2),              # Grogh
+    ('carota', 'JET_PedroTheJalepenos', 5, 7.0, 0.0, 3),   # Pedro the jalapeno
+    ('sud0', 'HEG_Champi-Boxeur', 5, 3.0, 0.0, 4),         # a boxing mushroom
+    ('sud0', 'ZOR_SuperMamie', 0, 0.57, 0.0, 4),           # a granny
+    ('sud0', 'ZOR_LeNavetBucheron', 3, 5.3, 0.0, 3),       # the turnip lumberjack
+]
+# Each walks in its family's own walk (2026-12-14: their records' first animations were mostly cutscenes and idles, Suzy's
+# a 13 s scene, so they slid about): the walk state, a loop with steady root motion (CMEC rows), taken from the donor's
+# CAST (cast_family_state, with_animation); stride: that root motion, its own units a second (rows x the state's frames
+# a second), so its speed as drawn keeps its feet on the ground. Seen in a lineup (app shots): each stands on the ground,
+# its front its model's -Y (turn 0). Left out: the clay sheep and the duck (their first poses come apart in the air), the
+# spy behind his paper (no walk: he only stands) and YAS_Bond_JamesBond (the same spy again).
+PEDESTRIANS = {'ttlv/LibertyCity2001': PED_KINDS}
+
+# The checkpoint race (tcx_life.c, .ttlv RACE): its marker (an arch's record, found by its texture as ARCH_*), standing
+# over the checkpoint to reach, facing the way from the one before; the start first, the finish last. LibertyCity2001's
+# (scale 1, scaled as the cars): a loop round Portland's south-east through six of the cars' spots (VEHICLES: open
+# street, flat), each 4 to the side of its car, back to the start (24, 18, 3, 12, 29, 10 of them; about 1.4 km as the
+# crow flies), the start 180 from the first car.
+# The route is the loop the user drove in their recording of 2026-12-14 17:07 (from 15 s to 100 s, here run backwards),
+# from the start's arch to a finish by the first car: the first route's checkpoints were picked off the map, and its
+# first lay 6 under the street, in a yard no one found the way into.
+RACES = {'ttlv/LibertyCity2001': (ARCH_PLAIN, [
+    (-36.45, 483.72, 0.43), (-38.95, 354.94, -0.09), (42.00, 278.68, -0.09), (81.65, 388.76, 0.52),
+    (155.12, 532.93, 2.70), (179.90, 666.40, -4.78), (45.30, 854.82, -5.13), (-181.73, 808.83, -5.13),
+    (-137.82, 661.27, -5.13)])}
+
+# The sounds (events.tsv rows from TCX_SOUND_BASE, in tcx_life.h's TCX_SND_* order): (kind, the sounds' names under
+# audio/sfx without a bank prefix, in order of preference, volume, follow). The horn is made here (HORN_FILE).
+SOUND_BASE = 0xF000
+HORN_FILE = 'tcx_horn.wav'
+CITY_SOUNDS = [
+    ('loop', ['lift_c01'], 0.75, 1),          # ENGINE: a lift's motor, its pitch by the revs
+    ('loop', ['skfrnc01'], 0.7, 1),           # SCREECH: the skier's braking
+    ('loop', ['lagon101'], 1.0, 1),           # SEA: the lagoon's water
+    ('loop', [HORN_FILE], 0.8, 1),            # HORN
+    ('play', ['bodyfall'], 1.0, 1),           # LAND
+    ('play', ['chocf101'], 0.9, 1),           # KNOCK
+    ('play', ['tospla02', 'eswaterh'], 1.0, 0),  # SPLASH
+    ('play', ['oizo2'], 0.55, 0), ('play', ['oizo3'], 0.55, 0),        # BIRD x 4
+    ('play', ['otroizo1'], 0.5, 0), ('play', ['otroizo2'], 0.5, 0),
+    ('play', ['grillon1'], 0.45, 0), ('play', ['grillon2'], 0.45, 0),  # CRICKET x 2
+    ('play', ['ding0101'], 1.0, 0),           # CHECKPOINT
+    ('play', ['cloch01'], 1.0, 0),            # FINISH
+    ('play', ['xclap101'], 1.0, 0),           # STUNT
+    ('play', ['edboon01'], 1.0, 0),           # BUMP: a pedestrian knocked over
+]
+# The car radio's stations (tcx_life.c STATIONS, its names, in this order): the game's own tracks (audio/music), then
+# the off switch (RADIO_OFF, a stop of the first).
+RADIO = ['Bnk_21_2', 'Bnk_42_5', 'Bnk_47_3', 'Bnk_50_2', 'Bnk_74_1', 'Bnk_76_1', 'Bnk_77_1', 'Bnk_8_6', 'Bnk_80_1',
+         'Bnk_89_1', 'Bnk_9_8']
+
+
+def horn_wav(path):
+    """A car horn's two notes (420 and 525 Hz, a major third: 84 and 105 cycles in 0.2 s, so it loops without a click),
+    their edges rounded, 22050 Hz mono 16-bit. Written only when it differs."""
+    rate, n = 22050, 4410
+    out = bytearray()
+    for i in range(n):
+        t = i / rate
+        x = sum(math.sin(2 * math.pi * f * t) + 0.35 * math.sin(4 * math.pi * f * t) + 0.2 * math.sin(6 * math.pi * f * t)
+                for f in (420.0, 525.0)) / 3.1
+        x = math.tanh(1.6 * x)
+        out += struct.pack('<h', int(max(-1, min(1, x)) * 20000))
+    data = (b'RIFF' + struct.pack('<I4s', 36 + len(out), b'WAVE') +
+            b'fmt ' + struct.pack('<IHHIIHH', 16, 1, 1, rate, rate * 2, 2, 16) + b'data' + struct.pack('<I', len(out)) + bytes(out))
+    if not os.path.exists(path) or open(path, 'rb').read() != data:
+        with open(path, 'wb') as f:
+            f.write(data)
+
+
+def city_sounds(out):
+    """The city's rows of audio/sfx/events.tsv (CITY_SOUNDS, RADIO), from SOUND_BASE: put back after sfx.py and
+    se_sound.py, which write the file anew (rows of theirs keep below 0xF000). A sound not there: a row without a file."""
+    sfx = os.path.join(out, 'audio', 'sfx')
+    path = os.path.join(sfx, 'events.tsv')
+    if not os.path.exists(path):
+        print('custom layer: no audio/sfx/events.tsv: the city\'s sounds left out')
+        return
+    horn_wav(os.path.join(sfx, HORN_FILE))
+    files = sorted(os.listdir(sfx))
+
+    def find(names):
+        for name in names:
+            if name in files:
+                return name
+            hits = [f for f in files if f.endswith('_' + name + '.wav') and f[:f.index('_')].lstrip('se').isdigit()]
+            if hits:
+                return min(hits, key=lambda f: (f.startswith('se'), len(f)))
+            if name + '.wav' in files:
+                return name + '.wav'
+        return ''
+    music = os.path.join(out, 'audio', 'music')
+    tracks = os.listdir(music) if os.path.isdir(music) else []
+    rows = [(SOUND_BASE + k, kind, find(names), volume, '', follow) for k, (kind, names, volume, follow) in enumerate(CITY_SOUNDS)]
+    radio = SOUND_BASE + len(CITY_SOUNDS) + 1
+    rows.append((radio - 1, 'stop', '', 1.0, str(radio), 0))
+    for k, name in enumerate(RADIO):
+        file = next((t for t in (name + '.wav', name + '.m4a') if t in tracks), '')
+        rows.append((radio + k, 'music', file, 1.0, '', 0))
+    kept = [line for line in open(path) if line.startswith('#') or not line.strip() or int(line.split('\t', 1)[0]) < SOUND_BASE]
+    text = ''.join(kept) + ''.join(f'{i}\t{kind}\t{file}\t{volume:.3f}\t{stops}\t{follow}\t0.0000\n'
+                                   for i, kind, file, volume, stops, follow in rows)
+    if open(path).read() != text:
+        with open(path, 'w') as f:
+            f.write(text)
+        print(f'custom layer: audio/sfx/events.tsv: the city\'s {len(rows)} sound rows'
+              f'{" (missing: " + ", ".join(CITY_SOUNDS[r[0] - SOUND_BASE][1][0] for r in rows[:len(CITY_SOUNDS)] if not r[2]) + ")" if any(not r[2] for r in rows[:len(CITY_SOUNDS)]) else ""}')
+
+
+def perso_entries(b):
+    """Every PRSO entry of a chunk: (start, head end, [(channel, object, surface, geometry start, geometry end)],
+    samples start, end)."""
+    n, = struct.unpack_from('<I', b)
+    o, out = 4, []
+    for _ in range(n):
+        start = o
+        channels, samples, _ = struct.unpack_from('<HHf', b, o + 48)
+        o += 56 + 2 * channels
+        head = o
+        count, = struct.unpack_from('<I', b, o)
+        o += 4
+        parts = []
+        for _ in range(count):
+            channel, obj = struct.unpack_from('<HH', b, o)
+            surface, o = read_surface(b, o + 4)
+            g = o
+            o = skip_geometry(b, o)
+            parts.append((channel, obj, surface, g, o))
+        out.append((start, head, parts, o, o + samples * channels * 50))
+        o += samples * channels * 50
+    return out
+
+
+def borrowed_perso(out, donor, which, table, world=None):
+    """A copy of a perso of a converted level (donor under out): which = an instance name of its _cast.txt, or
+    ('texture', name): the first whose parts use that texture. Its textures added to `table` (this level's TEXS: the
+    same folder, the same paths); its world kept, or `world`. The PRSO entry's bytes, or None (not there)."""
+    path = os.path.join(out, donor + '.ttlv')
+    if not os.path.exists(path):
+        return None
+    c = chunks.read(path, 'TTLV')
+    textures, prso = read_textures(c['TEXS']), c['PRSO']
+    entries = perso_entries(prso)
+    if isinstance(which, tuple):
+        k = next((i for i, e in enumerate(entries) if any(p[2][0] >= 0 and textures[p[2][0]].endswith('/' + which[1])
+                                                           for p in e[2])), None)
+    else:
+        k = None
+        listing = os.path.join(os.path.dirname(path), os.path.basename(donor) + '_cast.txt')
+        for line in open(listing, encoding='latin-1') if os.path.exists(listing) else ():
+            words = line.split()
+            if len(words) > 3 and words[2] == which and 'prso' in words and int(words[words.index('prso') + 1]) >= 0:
+                k = int(words[words.index('prso') + 1])
+                break
+    if k is None or k >= len(entries):
+        return None
+    start, head, parts, samples, end = entries[k]
+    if not struct.unpack_from('<H', prso, start + 50)[0]:
+        return None  # nothing to play
+    body = b''
+    for channel, obj, (tex, flags, su, sv, frames), g, e in parts:
+        ids = texture_index([textures[t] if t >= 0 else None for t in [tex] + [t for t, _ in frames]], table)
+        body += (struct.pack('<HH', channel, obj) + struct.pack('<iI2fHH', ids[0], flags, su, sv, len(frames), 0) +
+                 b''.join(struct.pack('<if', t, sec) for t, (_, sec) in zip(ids[1:], frames)) + prso[g:e])
+    head_bytes = (struct.pack('<12f', *world) if world else prso[start:start + 48]) + prso[start + 48:head]
+    return head_bytes + struct.pack('<I', len(parts)) + body + prso[samples:end]
+
+
+HIDDEN = 0xFFFF  # a channel showing nothing (TC_HIDDEN)
+
+
+def cast_family_state(out, donor, instance, state):
+    """The animation a perso's family plays in its state `state`, from the donor level's CAST (tools/ttre/cast.py,
+    read as tc_level.c read_cast; the family from its _cast.txt line): (channels, frames, frames per second, transforms
+    bytes, shown bytes), or None."""
+    listing = os.path.join(out, donor + '_cast.txt')
+    family = None
+    for line in open(listing, encoding='latin-1') if os.path.exists(listing) else ():
+        words = line.split()
+        if len(words) > 3 and words[2] == instance and 'family' in words:
+            family = int(words[words.index('family') + 1])
+            break
+    c = chunks.read(os.path.join(out, donor + '.ttlv'), 'TTLV')
+    if family is None or 'CAST' not in c:
+        return None
+    b = c['CAST']
+    families, = struct.unpack_from('<H', b, 2)
+    zones, = struct.unpack_from('<H', b, 8)
+    o = 12
+    for _ in range(zones):  # the main actor's zones: u16 index, u16 n, n x (u32 kind, 6 f32)
+        o += 4 + 28 * struct.unpack_from('<H', b, o + 2)[0]
+    ghosts, = struct.unpack_from('<H', b, o)
+    o += 4
+    for _ in range(ghosts):  # u16 id, u16 role, 3 f32, u32 size, its bytes
+        o += 20 + struct.unpack_from('<I', b, o + 16)[0]
+    for f in range(min(family + 1, families)):
+        n_states, n_anims = struct.unpack_from('<HH', b, o)
+        o += 4
+        states = []
+        for _ in range(n_states):
+            _, _, speed, _, _, _, anim, n_trans, n_prohib, n_sounds = struct.unpack_from('<hHBBBBHHHH', b, o)
+            states.append((speed, anim))
+            o += 16 + 4 * n_trans + 2 * n_prohib + 8 * n_sounds
+        anims = []
+        for _ in range(n_anims):
+            ch, frames, rate = struct.unpack_from('<HHf', b, o)
+            o += 8
+            anims.append((ch, frames, rate, b[o:o + 48 * ch * frames], b[o + 48 * ch * frames:o + 50 * ch * frames]))
+            o += 50 * ch * frames
+        if f == family:
+            if state >= len(states) or states[state][1] >= len(anims):
+                return None
+            speed, anim = states[state]
+            ch, frames, rate, transforms, shown = anims[anim]
+            return ch, frames, float(speed or 30), transforms, shown
+    return None
+
+
+def with_animation(entry, anim):
+    """A borrowed record (borrowed_perso) playing `anim` (cast_family_state) instead of its own: its parts renumbered
+    to the animation's channels, by the object each shows (a family's animations number their channels each their own
+    way, as the cast draws them: tc_viewer_draw.c), one copy per channel that shows it; objects it never shows dropped.
+    The record, and how many objects the animation shows that the record has no parts for (0: all there)."""
+    nch, ns = struct.unpack_from('<HH', entry, 48)
+    head = 56 + 2 * nch
+    count, = struct.unpack_from('<I', entry, head)
+    o, parts = head + 4, []
+    for _ in range(count):
+        channel, obj = struct.unpack_from('<HH', entry, o)
+        _, g = read_surface(entry, o + 4)
+        e = skip_geometry(entry, g)
+        parts.append((obj, entry[o + 4:e]))
+        o = e
+    ch, frames, rate, transforms, shown = anim
+    shows = struct.unpack(f'<{ch * frames}H', shown)
+    pairs = sorted({(c, shows[f * ch + c]) for f in range(frames) for c in range(ch)})
+    body = [struct.pack('<HH', c, obj) + rest for c, o_ in pairs for obj, rest in parts if obj == o_]
+    missing = len({o_ for _, o_ in pairs if o_ != HIDDEN} - {obj for obj, _ in parts})
+    return (entry[:48] + struct.pack('<HHf', ch, frames, rate) + struct.pack(f'<{ch}h', *([-1] * ch)) +
+            struct.pack('<I', len(body)) + b''.join(body) + transforms + shown), missing
+
+
+def ped_fit(entry):
+    """A borrowed record's first pose: its middle along the ground (x, y), how far its lowest point is below its
+    origin, and its size made at most PED_HEIGHT tall: (scale, x, y, lift)."""
+    nch, ns = struct.unpack_from('<HH', entry, 48)
+    o = 56 + 2 * nch
+    count, = struct.unpack_from('<I', entry, o)
+    o += 4
+    parts = []
+    for _ in range(count):
+        ch, obj = struct.unpack_from('<HH', entry, o)
+        _, o = read_surface(entry, o + 4)
+        parts.append((ch, obj, o))
+        o = skip_geometry(entry, o)
+    shown = struct.unpack_from(f'<{nch}H', entry, o + ns * nch * 48)
+    lo, hi = [math.inf] * 3, [-math.inf] * 3
+    for ch, obj, g in parts:
+        if ch >= nch or shown[ch] != obj:
+            continue
+        m = struct.unpack_from('<12f', entry, o + 48 * ch)
+        nv, = struct.unpack_from('<I', entry, g)
+        for i in range(nv):
+            q = apply_point(m, struct.unpack_from('<3f', entry, g + 8 + 52 * i))
+            lo, hi = [min(a, b) for a, b in zip(lo, q)], [max(a, b) for a, b in zip(hi, q)]
+    if lo[0] == math.inf:
+        return 1.0, 0.0, 0.0, 0.0
+    world = struct.unpack_from('<12f', entry)
+    size = math.sqrt(world[0] ** 2 + world[4] ** 2 + world[8] ** 2) or 1
+    return min(1.0, PED_HEIGHT / max(1e-3, (hi[2] - lo[2]) * size)), (lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, -lo[2]
+
+
+def add_life(out, level, c, k):
+    """LibertyCity2001's pedestrians (PEDESTRIANS: their records and PEDS) and race (RACES: the marker's record and
+    RACE) into its chunks `c`; k: the level's import scale. What it added, for the log."""
+    table = read_textures(c['TEXS'])
+    before = len(table)
+    n, = struct.unpack_from('<I', c['PRSO'])
+    added, peds, said = [], [], []
+    for donor, instance, walk, stride, turn, copies in PEDESTRIANS.get(level, []):
+        entry = borrowed_perso(out, 'ttlv/' + donor, instance, table)
+        if entry is None:
+            said.append(f'{instance} left out ({donor} not there)')
+            continue
+        anim = cast_family_state(out, 'ttlv/' + donor, instance, walk) if walk is not None else None
+        if anim:
+            entry, missing = with_animation(entry, anim)
+            if missing:
+                said.append(f'{instance}: {missing} objects its walk does not show')
+        elif walk is not None:
+            said.append(f'{instance}: no state {walk} (its own animation kept)')
+        fit = ped_fit(entry)
+        world = struct.unpack_from('<12f', entry)
+        speed = stride * math.sqrt(world[0] ** 2 + world[4] ** 2 + world[8] ** 2) * fit[0]  # as it is drawn
+        for _ in range(copies):
+            peds.append(struct.pack('<HH6f', n + len(added), 0, speed, turn, *fit))
+            added.append(entry)
+    race = RACES.get(level)
+    marker, marker_fit = 0xFFFF, (0.0, 0.0, 0.0)
+    if race:
+        entry = borrowed_perso(out, race[0][0], ('texture', race[0][1]), table)
+        if entry is not None:
+            marker, marker_fit = n + len(added), ped_fit(entry)[1:]  # stood on its foot over the checkpoint
+            added.append(entry)
+    c['PRSO'] = struct.pack('<I', n + len(added)) + c['PRSO'][4:] + b''.join(added)
+    c['TEXS'] = struct.pack('<I', len(table)) + c['TEXS'][4:] + b''.join(
+        struct.pack('<H', len(t.encode())) + t.encode() for t in table[before:])
+    if peds:
+        c['PEDS'] = struct.pack('<HH', len(peds), 0) + b''.join(peds)
+    if 'SPCH' not in c:  # an import has no font: the game's, for custom gameplay's notices (the radio's station, the race)
+        from . import ssx
+        font = ssx.font_chunk(ssx.DONOR)
+        if font:
+            c['SPCH'] = font
+        else:
+            said.append('no font (the retail game is not there): no notices')
+    if race:
+        c['RACE'] = struct.pack('<HH3f', marker, len(race[1]), *marker_fit) + b''.join(
+            struct.pack('<3f', *(x * k for x in p)) for p in race[1])
+    return f'{len(peds)} pedestrians, a race of {len(race[1]) if race else 0} checkpoints' + (f'; {", ".join(said)}' if said else '')
 
 
 def read_textures(b):
@@ -714,6 +1051,7 @@ def run(out):
     from tools.ttre import vehicle
     sources = os.path.join(os.path.dirname(os.path.abspath(out)), 'sources')
     iso = ssx_iso()
+    city_sounds(out)
     for level in dict.fromkeys([e.level for e in EDITS] + [v[0] for v in VEHICLES]):  # a level's edits go on together
         ttlv_path, ttai_path = os.path.join(out, level + '.ttlv'), os.path.join(out, level + '.ttai')
         if not os.path.exists(ttlv_path):
@@ -745,7 +1083,10 @@ def run(out):
             unedited(out, level + '.ttai')
             continue
         looks = any(e.look and e.look[0] == 'ssx' for _, e in edits)
-        mark = digest(level, [e for _, e in edits], cars, sources, (looks and iso is not None,))
+        life = (PEDESTRIANS.get(level), RACES.get(level),
+                [chunks.file_stamp(os.path.join(out, 'ttlv', d[0] + '.ttlv')) if os.path.exists(os.path.join(out, 'ttlv', d[0] + '.ttlv'))
+                 else None for d in PEDESTRIANS.get(level, [])])
+        mark = digest(level, [e for _, e in edits], cars, sources, (looks and iso is not None,) + ((life,) if life[0] or life[1] else ()))
         ssx_titles = [(e.dest[len('SSX_'):], e.look[1]) for _, e in edits if e.look and e.look[0] == 'ssx']
         if current(ttlv_path, mark) and (not edits or current(ttai_path, mark)):
             print(f'custom layer: {level}: up to date')
@@ -775,13 +1116,17 @@ def run(out):
             print(f'custom layer: {level}: arch {e.pair} at {position}, leading to {e.dest}, {len(parts)} meshes')
         for title, course in ssx_titles:
             ssx_vignette(out, title, course, iso, True)
+        palette = vehicle.PALETTE + [car[2] for car in cars if car[2] is not None and car[2] not in vehicle.PALETTE]
         for _, source, paint, position, heading in cars:
-            name, glb = vehicle.model(sources, source, out, paint)
+            name, glb = vehicle.model(sources, source, out, palette)
             n_parts, n_tris, (lo, hi), wheels = vehicle.splice(c, glb, name, os.path.dirname(glb),
                                                                 os.path.dirname(ttlv_path), rotation(position, heading),
-                                                                read_textures)
+                                                                read_textures,
+                                                                vehicle.RANDOM_PAINT if paint is None else palette.index(paint))
             print(f'custom layer: {level}: car {name} at {position}, {n_parts} meshes, {n_tris} triangles, '
                   f'{len(wheels)} wheels, body {[round(x, 2) for x in lo]}..{[round(x, 2) for x in hi]}')
+        if level in PEDESTRIANS or level in RACES:
+            print(f'custom layer: {level}: {add_life(out, level, c, k)}')
         c['CUST'] = mark
         write(ttlv_path, 'TTLV', c)
         if edits:

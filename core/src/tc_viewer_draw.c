@@ -276,14 +276,44 @@ static bool is_water(const tc_viewer *v, uint32_t mesh) {
  * the view depth of the farthest corner of the draw's bounds; ties in list order (a stable insertion sort: a few dozen
  * to a few hundred draws). Until 2026-10-31 by the centre's distance, which put a small pane over a big surface's
  * nearer half behind it (cock01's ice over its water). Left unsorted if the depth buffer can't grow. */
+/* A blended draw's sort key: the view depth of its bounds' farthest corner, and its place in the list. */
+struct tc_blend_key { float depth; uint32_t index; };
+
+/* keys[0 .. n) far first, equal depths in their order, by a bottom-up merge through tmp (n more). */
+static void merge_by_depth(struct tc_blend_key *keys, struct tc_blend_key *tmp, uint32_t n) {
+    struct tc_blend_key *src = keys, *dst = tmp, *t;
+    uint32_t width, i;
+    for (width = 1; width < n; width *= 2) {
+        for (i = 0; i < n; i += 2 * width) {
+            uint32_t mid = n - i > width ? i + width : n, end = n - mid > width ? mid + width : n;
+            uint32_t l = i, r = mid, k = i;
+            while (l < mid && r < end) dst[k++] = src[r].depth > src[l].depth ? src[r++] : src[l++];
+            while (l < mid) dst[k++] = src[l++];
+            while (r < end) dst[k++] = src[r++];
+        }
+        t = src, src = dst, dst = t;
+    }
+    if (src != keys) memcpy(keys, src, (size_t)n * sizeof(*keys));
+}
+
+/* The blended draws back to front. Until 2026-12-14 an insertion sort that moved whole draws: an imported sea cut into
+ * thousands of pieces (its coast's small cells) made it quadratic, 14-23 ms a frame on LibertyCity2001. */
 static void sort_blended(tc_viewer *v, uint32_t n) {
-    uint32_t i, j;
+    uint32_t i;
     tc_vec3 eye = v->camera.position, f = tc_camera_forward(&v->camera);
+    if (n < 2) return;
     if (n > v->blended_depth_cap) {
-        float *d = (float *)tc_calloc(n, sizeof(*d));
-        if (!d) return;
-        tc_free(v->blended_depth);
-        v->blended_depth = d;
+        struct tc_blend_key *keys = (struct tc_blend_key *)tc_calloc(2 * (size_t)n, sizeof(*keys));
+        tc_view_draw *sorted = (tc_view_draw *)tc_calloc(n, sizeof(*sorted));
+        if (!keys || !sorted) {
+            tc_free(keys);
+            tc_free(sorted);
+            return;
+        }
+        tc_free(v->blended_keys);
+        tc_free(v->blended_sorted);
+        v->blended_keys = keys;
+        v->blended_sorted = sorted;
         v->blended_depth_cap = n;
     }
     for (i = 0; i < n; i++) {
@@ -296,18 +326,12 @@ static void sort_blended(tc_viewer *v, uint32_t n) {
         /* the box's reach along the view axis: each model axis's half size projected on it */
         float reach = fabsf(m[0] * f.x + m[1] * f.y + m[2] * f.z) * e.x + fabsf(m[4] * f.x + m[5] * f.y + m[6] * f.z) * e.y +
                       fabsf(m[8] * f.x + m[9] * f.y + m[10] * f.z) * e.z;
-        v->blended_depth[i] = tc_v3_dot(tc_v3_sub(w, eye), f) + reach;
+        v->blended_keys[i].depth = tc_v3_dot(tc_v3_sub(w, eye), f) + reach;
+        v->blended_keys[i].index = i;
     }
-    for (i = 1; i < n; i++) {
-        tc_view_draw d = v->blended[i];
-        float key = v->blended_depth[i];
-        for (j = i; j > 0 && v->blended_depth[j - 1] < key; j--) {
-            v->blended[j] = v->blended[j - 1];
-            v->blended_depth[j] = v->blended_depth[j - 1];
-        }
-        v->blended[j] = d;
-        v->blended_depth[j] = key;
-    }
+    merge_by_depth(v->blended_keys, v->blended_keys + n, n);
+    for (i = 0; i < n; i++) v->blended_sorted[i] = v->blended[v->blended_keys[i].index];
+    memcpy(v->blended, v->blended_sorted, (size_t)n * sizeof(*v->blended));
 }
 
 static void add_draw(tc_viewer *v, draw_list *dl, uint32_t mesh, const tc_mat4 *model, uint32_t first, uint32_t count,
@@ -527,7 +551,21 @@ static const tc_view_draw *build_draws(tc_viewer *v, uint32_t *count, uint32_t *
         actor = v->playing && v->game && v->game->has_cast && v->game->use_ai ? tc_cast_actor_of(&v->game->cast, i) : NULL;
         if (!actor && v->spawn_prso && v->spawn_prso[i]) continue;
         if (!actor && v->game && tcx_perso_pose(v->game->custom, i, &w34)) { /* moved by custom gameplay (a car) */
+            float own;
             world = tc_mat4_from34(&w34);
+            if (tcx_perso_clock(v->game->custom, i, &own)) { /* its own animation at its own time (a pedestrian) */
+                s = tc_sample_at_time(own, p->sample_rate, p->sample_count);
+                base = s.s0 * nch;
+                for (k = 0; k < p->part_count; k++) {
+                    const tc_part *part = &p->parts[k];
+                    tc_mat4 m, model;
+                    if (part->channel >= nch || p->shown[base + part->channel] != part->object) continue;
+                    m = tc_channel_matrix(p->transforms, p->shown, nch, s, part->channel);
+                    model = tc_mat4_mul(&world, &m);
+                    add_draw(v, &dl, first + k, &model, 0, part->mesh.index_count, z);
+                }
+                continue;
+            }
             if (v->camera.position.z - world.m[14] > TC_VIEW_CAR_HIDE_HEIGHT) continue; /* seen from high above: not drawn */
             {   /* far off: its far model (TCX_PART_FAR), when it has one */
                 tc_vec3 d = tc_v3_sub(tc_v3(world.m[12], world.m[13], world.m[14]), v->camera.position);
@@ -545,7 +583,15 @@ static const tc_view_draw *build_draws(tc_viewer *v, uint32_t *count, uint32_t *
                 c34 = tcx_perso_channel(v->game->custom, i, part->channel);
                 m = tc_mat4_from34(&c34);
                 model = tc_mat4_mul(&world, &m);
-                add_draw(v, &dl, first + k, &model, 0, part->mesh.index_count, z);
+                {   /* its paint this play (a car's random paint): the draw just added gets that texture */
+                    uint32_t before = dl.count, before_blended = dl.blended_count;
+                    add_draw(v, &dl, first + k, &model, 0, part->mesh.index_count, z);
+                    if (dl.count > before)
+                        v->draws[dl.count - 1].texture = tcx_part_texture(v->game->custom, i, k, v->draws[dl.count - 1].texture);
+                    else if (dl.blended_count > before_blended)
+                        v->blended[dl.blended_count - 1].texture =
+                            tcx_part_texture(v->game->custom, i, k, v->blended[dl.blended_count - 1].texture);
+                }
             }
             continue;
         }
@@ -967,6 +1013,7 @@ void tc_viewer_frame(const tc_viewer *v, float aspect, tc_view_frame *out) {
     for (i = 0; game && i < v->char_light_count && out->light_count + i < TC_VIEW_MAX_LIGHTS; i++)
         out->lights[out->light_count + i] = v->char_lights[i];
     out->special_water = l->edition == TC_EDITION_SPECIAL;
+    if (v->game) tcx_frame_look(v->game->custom, out); /* custom gameplay's time of day (an imported city's dusk) */
 }
 
 bool tc_viewer_shadow(const tc_viewer *v, tc_view_shadow *out) {

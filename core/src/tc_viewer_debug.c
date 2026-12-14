@@ -91,11 +91,14 @@ bool tc_viewer_hud(tc_viewer *v, float aspect, tc_view_hud *out) {
     }
     tc_hud_build(hud, g, points, max, true, aspect > 0 ? aspect : 4.0f / 3);
     { /* custom gameplay's start text and a course's clocks (tcx.h: the SSX courses have no scripts to show the game's);
-       * the text in FontLips as Totalski's scripts show it, the clocks in their texts' font */
+       * the text in FontLips as Totalski's scripts show it, the clocks in FixHitPoints as its race clock (its scripts'
+       * Proc_DisplayChrono: font 4, x 0, y -2.8; hudcheck). Their texts have no font of their own, a script names one:
+       * with none they were not drawn (the user, 2026-12-14: no timer on the courses, then "the same font" as Totalski) */
         tc_ai_hud_slot extra[4];
         uint32_t n = tcx_hud_slots(p->custom, extra, 4), j;
         for (j = 0; j < n; j++) {
             if (extra[j].kind == TC_AI_HUD_STRING) extra[j].font = tc_hud_font_rank(hud, "FontLips");
+            if (extra[j].kind == TC_AI_HUD_CLOCK) extra[j].font = tc_hud_font_rank(hud, "FixHitPoints");
             tc_hud_add_slot(hud, &extra[j], aspect > 0 ? aspect : 4.0f / 3);
         }
     }

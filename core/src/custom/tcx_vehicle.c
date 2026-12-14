@@ -32,14 +32,18 @@ static tc_vec3 flat_point(tc_vec3 position, float heading, float x, float y, flo
 
 typedef struct ground_probe { int hits; float z[TCX_VEHICLE_MAX_WHEELS]; bool hit[TCX_VEHICLE_MAX_WHEELS]; } ground_probe;
 
-/* Each wheel's ray, from TCX_VEHICLE_STEP above the car's ground down to `below` under it: the highest floor-like face. */
+/* Each wheel's ray, from TCX_VEHICLE_STEP above where it is (the car tilted) down to `below` under the car: the highest
+ * floor-like face. */
 static void probe_ground(const tcx_vehicle *c, tc_collision *world, float below, ground_probe *g) {
     const tcx_vehicle_data *d = c->data;
     uint32_t i;
+    tc_mat34 body = body_matrix(c->position, c->heading, c->up);
     g->hits = 0;
     for (i = 0; i < d->wheel_count; i++) {
         const tcx_vehicle_wheel *w = &d->wheels[i];
-        tc_vec3 o = flat_point(c->position, c->heading, w->centre.x, w->centre.y, TCX_VEHICLE_STEP);
+        /* from over where the wheel is with the car tilted: up a steep slope the front ones stand well over its middle
+         * (from over its middle, their rays began inside a flight of steps) */
+        tc_vec3 o = tc_v3_add(tc_m34_point(&body, tc_v3(w->centre.x, w->centre.y, 0)), tc_v3(0, 0, TCX_VEHICLE_STEP));
         tc_hit hit;
         float reach = TCX_VEHICLE_STEP + below, z = -INFINITY;
         /* the first face down may be a wall's edge: look on past steep faces */
@@ -63,6 +67,8 @@ typedef struct wall_push {
     tc_vec3 push;
     tc_vec3 normal;   /* the deepest contact's, horizontal */
     float depth;
+    float climb;      /* a face touched no higher than this is not a wall: the wheels step up onto it (below the
+                         spheres' centres, so the touch on a face reaching higher is at the centre's height) */
 } wall_push;
 
 static void wall_tri(const tc_tri *t, void *user) {
@@ -71,6 +77,7 @@ static void wall_tri(const tc_tri *t, void *user) {
     float dist, depth;
     if (fabsf(t->normal.z) >= 0.6f) return; /* floors and ceilings are the wheels' business */
     p = tc_closest_point_on_triangle(t->a, t->b, t->c, w->centre);
+    if (p.z <= w->climb) return; /* and kerbs, low barriers (touched on their top edge): the wheels climb them */
     d = tc_v3_sub(w->centre, p);
     dist = tc_v3_length(d);
     if (dist >= w->radius) return;
@@ -86,35 +93,83 @@ static void wall_tri(const tc_tri *t, void *user) {
     if (depth > w->depth) w->depth = depth, w->normal = n;
 }
 
-/* Three spheres along the body, their bottoms clear of kerbs: pushed out of the walls, the car with them, its speed into
- * them taken away (a little bounce). */
+/* The body's walls: spheres filling its box (two columns, rows along it; their radius half its height, at most half its
+ * width), pushed out of the walls, the car with them, its speed into them taken away (a little bounce). Faces no higher
+ * than the wheels step (TCX_VEHICLE_STEP over the ground under it, where the sphere touches them) are left to the wheels, which drive up onto them
+ * (since 2026-12-14: Liberty City's ramps are lined with 0.6 to 0.7 barriers, which stopped it dead: the user could not
+ * drive off the side of the bridge). Fitted to the
+ * box since 2026-12-14: before, three spheres as wide as the car reached a metre over its roof, and a hop had to clear a
+ * bridge's parapet with that (the user: "I cannot drive off bridges"). */
+/* A wall met at `centre` (a body sphere's, radius r; normal out of the wall, horizontal): vaulted when the car comes at it
+ * on the ground fast enough and at an angle (TCX_VEHICLE_VAULT_*) and it is no higher than TCX_VEHICLE_VAULT over the
+ * ground. Its height: rays at it every TCX_VEHICLE_VAULT_STEP up from the wheels' step, the highest that meets it (Liberty
+ * City's rails and parapets are single faces, with no top to find from above); still met at TCX_VEHICLE_VAULT: too high.
+ * A ramp's barrier rises with the ramp ahead of the car: walls up to TCX_VEHICLE_VAULT_SLOPE over its top are let
+ * through while it is in the air. true: it is vaulting (the walls of this tick left alone). */
+static bool vault(tcx_vehicle *c, tc_collision *world, tc_vec3 centre, tc_vec3 normal, float r) {
+    float into = -tc_v3_dot(c->velocity, normal), flat = tc_v2_length(tc_v2(c->velocity.x, c->velocity.y));
+    float top = c->position.z + TCX_VEHICLE_STEP, h;
+    tc_vec3 in = tc_v3_scale(normal, -1);
+    tc_hit hit;
+    if (!c->grounded || into < TCX_VEHICLE_VAULT_SPEED || into < TCX_VEHICLE_VAULT_ANGLE * flat) return false;
+    for (h = c->position.z + TCX_VEHICLE_STEP; h <= c->position.z + TCX_VEHICLE_VAULT + 0.001f; h += TCX_VEHICLE_VAULT_STEP) {
+        centre.z = h;
+        if (tc_collision_raycast(world, centre, in, r + 0.8f, &hit) && fabsf(hit.normal.z) < 0.6f) top = h;
+    }
+    if (top >= c->position.z + TCX_VEHICLE_VAULT - 0.001f) return false; /* met at the top ray: taller */
+    top += TCX_VEHICLE_VAULT_STEP;
+    c->vault_top = top + TCX_VEHICLE_VAULT_SLOPE;
+    c->velocity.z = sqrtf(2 * TCX_VEHICLE_GRAVITY * (top - c->position.z + 0.25f));
+    c->grounded = false;
+    c->pitch_rate += 0.8f;
+    c->heave_rate += 0.6f;
+    return true;
+}
+
 static void push_walls(tcx_vehicle *c, tc_collision *world) {
     const tcx_vehicle_data *d = c->data;
-    float r = 0.48f * (d->box_hi.x - d->box_lo.x), zc = r + 0.3f;
-    float cy = 0.5f * (d->box_lo.y + d->box_hi.y), half = 0.5f * (d->box_hi.y - d->box_lo.y), cx = 0.5f * (d->box_lo.x + d->box_hi.x);
-    float ys[3];
-    int k, pass, n = 0;
+    float half_w = 0.5f * (d->box_hi.x - d->box_lo.x), half_h = 0.5f * (d->box_hi.z - d->box_lo.z);
+    float r = fminf(half_w, half_h), zc = d->box_lo.z + r;
+    float cx = 0.5f * (d->box_lo.x + d->box_hi.x), span = (d->box_hi.y - d->box_lo.y) - 2 * r;
+    float xs[2];
+    int rows, nx, i, j, pass;
     if (r <= 0.05f) return;
-    ys[n++] = cy;
-    if (half - r > 0.1f) ys[n++] = cy - (half - r), ys[n++] = cy + (half - r);
+    nx = half_w - r > 0.05f ? 2 : 1;
+    xs[0] = nx == 2 ? cx - (half_w - r) : cx;
+    xs[1] = cx + (half_w - r);
+    rows = span > 0 ? 1 + (int)ceilf(span / r) : 1;
     for (pass = 0; pass < 2; pass++)
-        for (k = 0; k < n; k++) {
-            wall_push w;
-            w.centre = flat_point(c->position, c->heading, cx, ys[k], zc);
-            w.radius = r;
-            w.push = tc_v3(0, 0, 0);
-            w.depth = 0;
-            tc_collision_query(world, tc_v3_adds(w.centre, -r), tc_v3_adds(w.centre, r), wall_tri, &w);
-            if (w.depth <= 0) continue;
-            c->position = tc_v3_add(c->position, tc_v3(w.push.x, w.push.y, 0));
-            {
-                float vn = tc_v3_dot(c->velocity, w.normal);
-                if (vn < 0) {
-                    c->velocity = tc_v3_sub(c->velocity, tc_v3_scale(w.normal, vn * 1.2f));
-                    c->yaw_rate *= 0.7f; /* a knock takes some of the spin */
+        for (j = 0; j < rows; j++)
+            for (i = 0; i < nx; i++) {
+                wall_push w;
+                float y = rows > 1 ? d->box_lo.y + r + span * (float)j / (float)(rows - 1) : 0.5f * (d->box_lo.y + d->box_hi.y);
+                /* tilted with it (up a slope its nose is higher), where the pushes so far have put it */
+                tc_mat34 body = body_matrix(c->position, c->heading, c->up);
+                float floor_z = tc_m34_point(&body, tc_v3(xs[i], y, 0)).z; /* the wheels' plane under it ... */
+                tc_hit under;
+                w.centre = tc_m34_point(&body, tc_v3(xs[i], y, zc));
+                /* ... or the ground right under it, where that is higher (a stair's tread: steps rise faster than the
+                 * car tilts, and each riser was a wall) */
+                if (tc_collision_raycast(world, w.centre, tc_v3(0, 0, -1), w.centre.z - floor_z + 0.2f, &under) &&
+                    under.normal.z > 0.5f)
+                    floor_z = fmaxf(floor_z, w.centre.z - under.distance);
+                w.radius = r;
+                w.push = tc_v3(0, 0, 0);
+                w.depth = 0;
+                w.climb = fmaxf(fminf(floor_z + TCX_VEHICLE_STEP, w.centre.z - 0.1f), c->vault_top);
+                tc_collision_query(world, tc_v3_adds(w.centre, -r), tc_v3_adds(w.centre, r), wall_tri, &w);
+                if (w.depth <= 0) continue;
+                if (vault(c, world, w.centre, w.normal, r)) return;
+                c->position = tc_v3_add(c->position, tc_v3(w.push.x, w.push.y, 0));
+                {
+                    float vn = tc_v3_dot(c->velocity, w.normal);
+                    if (vn < 0) {
+                        c->knock = fmaxf(c->knock, -vn);
+                        c->velocity = tc_v3_sub(c->velocity, tc_v3_scale(w.normal, vn * 1.2f));
+                        c->yaw_rate *= 0.7f; /* a knock takes some of the spin */
+                    }
                 }
             }
-        }
 }
 
 /* ---- the tick ---- */
@@ -156,7 +211,7 @@ static void tyres(tcx_vehicle *c, float throttle, float handbrake, float slope, 
     float fwd = tc_v3_dot(c->velocity, f), lat = tc_v3_dot(c->velocity, left);
     float steer_left = -c->steer, a = c->to_front, b = c->to_rear, acc = along(fwd, throttle, handbrake, true);
     float before = fwd, kin, kin_yaw, kin_lat;
-    fwd += (acc + TCX_VEHICLE_GRAVITY * slope) * dt; /* downhill the body's Y axis' z is positive */
+    fwd += (acc + TCX_VEHICLE_GRADE * slope) * dt; /* downhill the body's Y axis' z is positive */
     /* friction stops it rather than rolling it back and forth */
     if (throttle == 0 && ((before > 0 && fwd < 0) || (before < 0 && fwd > 0))) fwd = 0;
     /* the bicycle's (no slip): its share, 1 below TCX_VEHICLE_KINEMATIC_SPEED and in reverse, 0 from the tyres' speed */
@@ -203,6 +258,46 @@ static void body_springs(tcx_vehicle *c, float accel_along, float accel_across, 
     c->heave = fmaxf(-0.25f, fminf(0.25f, c->heave + c->heave_rate * dt));
 }
 
+/* At rest at position (dropped onto the ground there), facing heading, drawn there at once. */
+static void put_back(tcx_vehicle *c, tc_collision *world, tc_vec3 position, float heading) {
+    c->position = position;
+    c->heading = heading;
+    c->velocity = tc_v3(0, 0, 0);
+    c->yaw_rate = 0;
+    c->up = tc_v3(0, 0, 1);
+    c->air_time = 0;
+    c->grounded = false;
+    c->vault_top = -INFINITY;
+    place_on_ground(c, world);
+    c->position_prev = c->position, c->heading_prev = c->heading, c->up_prev = c->up;
+}
+
+void tcx_dry_note(tcx_dry *d, tc_vec3 position, float heading, bool on_dry_ground, float dt) {
+    if (!on_dry_ground) return;
+    if (!d->has_candidate) {
+        d->candidate = position, d->candidate_heading = heading, d->has_candidate = true, d->time = 0;
+        if (!d->has) d->position = position, d->heading = heading, d->has = true; /* the first: better than none */
+        return;
+    }
+    d->time += dt;
+    if (d->time < TCX_DRY_EVERY) return;
+    d->position = d->candidate, d->heading = d->candidate_heading;
+    d->candidate = position, d->candidate_heading = heading, d->time = 0;
+}
+
+bool tcx_sunk(tc_collision *world, tc_vec3 at, float water, float sink) {
+    const uint8_t *solid = world->solid;
+    tc_hit hit;
+    bool kept;
+    if (!(at.z < water - sink)) return false;
+    world->solid = NULL; /* every sector's surfaces */
+    /* a roof over it, or a floor under it, keeps it where it is */
+    kept = tc_collision_raycast(world, at, tc_v3(0, 0, 1), water + TCX_WATER_ROOF - at.z, &hit) != 0 ||
+           tc_collision_raycast(world, tc_v3(at.x, at.y, at.z + 0.5f), tc_v3(0, 0, -1), TCX_WATER_FLOOR, &hit) != 0;
+    world->solid = solid;
+    return !kept;
+}
+
 static void tick(tcx_vehicle *c, tc_collision *world, const tcx_vehicle_input *in) {
     const tcx_vehicle_data *d = c->data;
     const float dt = TCX_VEHICLE_TICK;
@@ -244,15 +339,20 @@ static void tick(tcx_vehicle *c, tc_collision *world, const tcx_vehicle_input *i
     push_walls(c, world);
 
     /* the ground under the wheels: held to it within TCX_VEHICLE_SNAP below (and up kerbs to TCX_VEHICLE_STEP), else falling */
-    probe_ground(c, world, TCX_VEHICLE_SNAP + fmaxf(0, -c->velocity.z * dt), &g);
+    probe_ground(c, world, TCX_VEHICLE_REACH + fmaxf(0, -c->velocity.z * dt), &g);
     if (g.hits) {
         float sum = 0, ground;
         for (i = 0; i < d->wheel_count; i++) if (g.hit[i]) sum += g.z[i];
         ground = sum / (float)g.hits;
-        if (c->grounded ? c->position.z - ground <= TCX_VEHICLE_SNAP + 0.01f : c->position.z <= ground + 0.01f) {
+        /* in the air it lands only on the way down: rising, the rays (from TCX_VEHICLE_STEP over the wheels) met the
+         * sloped inner face of a parapet it was hopping over and set it down on top of it (2026-12-14) */
+        if (c->grounded ? c->position.z - ground <= TCX_VEHICLE_SNAP + 0.01f
+                        : c->velocity.z <= 0 && c->position.z <= ground + 0.01f) {
             c->position.z = ground;
+            if (!c->grounded) c->landed = fmaxf(c->landed, -c->velocity.z);
             c->velocity.z = 0;
             c->grounded = true;
+            c->vault_top = -INFINITY;
         } else {
             c->grounded = false;
         }
@@ -272,7 +372,8 @@ static void tick(tcx_vehicle *c, tc_collision *world, const tcx_vehicle_input *i
     /* the tilt: the plane of the wheels' floors (front against back, left against right) */
     {
         tc_vec3 want_up = tc_v3(0, 0, 1);
-        float rate = 1.5f;
+        float rate = 0.6f; /* in the air it keeps its attitude a while (it levelled out in a moment: going over the top of
+                            * a slope, it looked flat all the way down; the user, 2026-12-14) */
         if (c->grounded) {
             tc_vec3 fr = tc_v3(0, 0, 0), bk = fr, lf = fr, rt = fr;
             int nf = 0, nb = 0, nl = 0, nr = 0;
@@ -289,7 +390,12 @@ static void tick(tcx_vehicle *c, tc_collision *world, const tcx_vehicle_input *i
                 tc_vec3 F = tc_v3_sub(tc_v3_scale(fr, 1.0f / nf), tc_v3_scale(bk, 1.0f / nb));
                 tc_vec3 L = tc_v3_sub(tc_v3_scale(lf, 1.0f / nl), tc_v3_scale(rt, 1.0f / nr));
                 tc_vec3 U = tc_v3_normalize(tc_v3_cross(F, L));
-                if (U.z > 0.5f) want_up = U;
+                if (U.z > 0.5f) {
+                    want_up = U;
+                    /* its speed along the wheels' plane: down a slope it follows it, rather than running on level and
+                     * dropping to the ground tick by tick (in the air past the snap at speed, levelling out) */
+                    c->velocity.z = -(U.x * c->velocity.x + U.y * c->velocity.y) / U.z;
+                }
             }
             rate = 12;
         }
@@ -303,16 +409,16 @@ static void tick(tcx_vehicle *c, tc_collision *world, const tcx_vehicle_input *i
     }
 
     c->air_time = c->grounded ? 0 : c->air_time + dt;
-    if (c->air_time > TCX_VEHICLE_FALL_RESET) { /* off the world: back to the start */
-        c->position = c->start_position;
-        c->heading = c->start_heading;
-        c->velocity = tc_v3(0, 0, 0);
-        c->yaw_rate = 0;
-        c->up = tc_v3(0, 0, 1);
-        c->air_time = 0;
-        c->grounded = false;
-        place_on_ground(c, world);
-        c->position_prev = c->position, c->heading_prev = c->heading, c->up_prev = c->up;
+    c->slip = c->grounded ? fabsf(tc_v3_dot(c->velocity, tc_v3(cosf(c->heading), sinf(c->heading), 0))) : 0;
+    tcx_dry_note(&c->dry, c->position, c->heading, c->grounded && c->position.z > c->water + 0.3f, dt);
+    if (tcx_sunk(world, tc_v3_add(c->position, tc_v3(0, 0, 0.5f)), c->water, TCX_VEHICLE_SINK - 0.5f)) {
+        /* into the sea: back on the road it left */
+        c->splashed = true;
+        c->splash_at = tc_v3(c->position.x, c->position.y, c->water);
+        if (c->dry.has) put_back(c, world, c->dry.position, c->dry.heading);
+        else put_back(c, world, c->start_position, c->start_heading);
+    } else if (c->air_time > TCX_VEHICLE_FALL_RESET) { /* off the world: back to the start */
+        put_back(c, world, c->start_position, c->start_heading);
     }
 }
 
@@ -322,6 +428,8 @@ void tcx_vehicle_init(tcx_vehicle *c, const tcx_vehicle_data *d, const tc_mat34 
     const uint8_t *solid = world->solid;
     memset(c, 0, sizeof(*c));
     c->data = d;
+    c->water = -INFINITY;
+    c->vault_top = -INFINITY;
     c->position = tc_v3(placement->m[3], placement->m[7], placement->m[11]);
     c->heading = atan2f(-placement->m[1], placement->m[5]); /* where local -Y points: (sin h, -cos h) */
     c->up = tc_v3(0, 0, 1);
@@ -346,6 +454,8 @@ void tcx_vehicle_update(tcx_vehicle *c, tc_collision *world, const tcx_vehicle_i
     const uint8_t *solid = world->solid;
     int ticks = 0;
     world->solid = NULL; /* every sector's surfaces: the car keeps no sector of its own */
+    c->landed = c->knock = 0;
+    c->splashed = false;
     c->tick_time += dt;
     while (c->tick_time >= TCX_VEHICLE_TICK) {
         c->tick_time -= TCX_VEHICLE_TICK;

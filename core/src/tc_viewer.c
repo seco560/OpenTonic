@@ -247,7 +247,8 @@ void tc_viewer_free(tc_viewer *v) {
     tc_free(v->split);
     tc_free(v->mesh_centre);
     tc_free(v->mesh_extent);
-    tc_free(v->blended_depth);
+    tc_free(v->blended_keys);
+    tc_free(v->blended_sorted);
     tc_free(v->sector_shown);
     tc_free(v->sector_water);
     tc_free(v->mesh_ranges);
@@ -282,7 +283,20 @@ tc_sound_listener tcv_listener(const tc_viewer *v) {
 
 bool tc_viewer_sound_mix(const tc_viewer *v, const tc_sound_source *s, float event_volume, bool dolby, tc_sound_mix *out) {
     int vol = 127, pan = 64, rear = 0;
-    if (s->kind != TC_SOUND_FLAT) {
+    if (s->emitter <= TC_SOUND_EMITTER_CUSTOM) { /* custom gameplay's: where it says, as loud as it says */
+        tc_sound_listener l = tcv_listener(v);
+        tc_vec3 at, off;
+        float gain, pitch;
+        if (!v->game || !tcx_sound_place(v->game->custom, (uint32_t)(TC_SOUND_EMITTER_CUSTOM - s->emitter), &at, &gain, &pitch))
+            vol = -1;
+        else if (s->kind != TC_SOUND_FLAT) {
+            off = tc_v3_sub(at, l.position);
+            vol = (int)((float)tc_sound_volume(tc_sound_distance(off), NULL) * fminf(1, fmaxf(0, gain)) + 0.5f);
+            pan = tc_sound_pan(off, l.right);
+            rear = tc_sound_dolby(off, l.front);
+        } else
+            vol = (int)(127 * fminf(1, fmaxf(0, gain)) + 0.5f);
+    } else if (s->kind != TC_SOUND_FLAT) {
         tc_sound_listener l = tcv_listener(v);
         if (s->emitter == TC_SOUND_EMITTER_POINT || !v->game || !v->game->has_cast || v->tape) {
             /* a place, or the main actor without a cast (at his own rolloff: the default one, Ed has none) */
@@ -303,6 +317,15 @@ bool tc_viewer_sound_mix(const tc_viewer *v, const tc_sound_source *s, float eve
     }
     tc_sound_gains(vol, pan, rear, event_volume, dolby, out);
     return true;
+}
+
+float tc_viewer_sound_pitch(const tc_viewer *v, const tc_sound_source *s) {
+    tc_vec3 at;
+    float gain, pitch;
+    if (s->emitter > TC_SOUND_EMITTER_CUSTOM || !v->game ||
+        !tcx_sound_place(v->game->custom, (uint32_t)(TC_SOUND_EMITTER_CUSTOM - s->emitter), &at, &gain, &pitch))
+        return 0;
+    return pitch;
 }
 
 /* Ed's sector after this frame's moves (tc_main_track_sector). */
@@ -376,6 +399,7 @@ void tc_viewer_update(tc_viewer *v, float dt) {
     update_frame(v, dt);
     game_menu_hud(v, dt);
     if (v->game) tc_game_sector_sounds(v->game); /* the sectors' sound events (.ttlv SSEV: the SE's music) */
+    if (v->game) tc_game_custom_sounds(v->game); /* custom gameplay's (a car's engine) */
     if (v->game) tc_game_pick_sounds(v->game); /* the events that play one of their clips at random (.ttlv SPIK) */
     if (v->rec) tc_rec_frame_out(v->rec, v, dt);
     TC_PROF_END(TC_PZ_UPDATE, prof);
@@ -484,6 +508,11 @@ float tc_viewer_fov(const tc_viewer *v) {
 void tc_viewer_toggle_fog(tc_viewer *v) {
     REC_DOOR(TC_RD_FOG, 0, 0);
     v->fog_enabled = !v->fog_enabled;
+}
+
+bool tc_viewer_next_daylight(tc_viewer *v) {
+    REC_DOOR(TC_RD_DAYLIGHT, 0, 0);
+    return v->game && tcx_next_daylight(v->game->custom);
 }
 
 void tc_viewer_cycle_lighting(tc_viewer *v) {

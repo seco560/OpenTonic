@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "tcx_course.h"
+#include "tcx_life.h"
 #include "tonic/tc_alloc.h"
 #include "tonic/tc_anim.h"
 #include "tonic/tc_obstacle.h"
@@ -16,6 +17,7 @@ struct tcx_play {
     uint32_t vehicle_count;
     tcx_vehicle *vehicles;
     uint32_t *vehicle_mesh;      /* per car: the first of its parts' tc_viewer_mesh numbers and their count */
+    uint16_t *vehicle_paint;     /* per car: the paint it wears this play (TCX_VEHICLE_RANDOM_PAINT: as made) */
     tcx_ride ride;
     bool action_held;            /* the Action that got him in or out: kept from his scripts until it is let go */
     bool shoot_held;             /* the Shoot that took him out of a course's finish: the same */
@@ -28,6 +30,10 @@ struct tcx_play {
     float clock;                 /* a course's clock: seconds of this run (tcx_update) */
     bool clock_on, clock_done;   /* it runs (he has left the start); it stopped in the finish */
     uint32_t record_ms;          /* the app's best time for the course (tcx_host.record_ms), 0 none */
+    float water;                 /* the level's sea (tcx_level.water), -INFINITY none */
+    tcx_dry ed_dry;              /* where Ed goes back to out of it (keep_dry) */
+    tcx_life *life;              /* the city round him (tcx_life.h), NULL none */
+    bool lateral_held;           /* Lateral was held last frame (the radio takes a fresh press) */
 };
 
 /* The start text (the game's own, as Totalski's scripts show it, tools/ttre/hud.py; core/tests/hudcheck.c checks text
@@ -45,6 +51,8 @@ static const tc_floor WALL_FLOOR = {0.0f, 0.5f};
 
 #define RIDE_ACTION (1u << TC_VA_ACTION)
 #define FINISH_SHOOT (1u << TC_VA_SHOOT)
+#define HORN (1u << TC_VA_SHOOT)        /* driving: Shoot is the horn ... */
+#define RADIO (1u << TC_VA_LATERAL)     /* ... and Lateral the radio's next station */
 
 static bool down(uint32_t held, tc_view_action a) { return (held >> a) & 1u; }
 
@@ -62,35 +70,54 @@ static bool riding(const tcx_play *x) { return x && x->ride.phase != TCX_RIDE_NO
 
 static const tcx_vehicle *ride_car(const tcx_play *x) { return riding(x) ? &x->vehicles[x->ride.vehicle] : NULL; }
 
+/* A number from `seed` and `k`, well mixed (splitmix32's finaliser): the cars' random paints. */
+static uint32_t mix(uint32_t seed, uint32_t k) {
+    uint32_t z = seed + 0x9E3779B9u * (k + 1);
+    z = (z ^ (z >> 16)) * 0x85EBCA6Bu;
+    z = (z ^ (z >> 13)) * 0xC2B2AE35u;
+    return z ^ (z >> 16);
+}
+
 tcx_play *tcx_play_create(const tc_level *level, const void *ai_data, size_t ai_size, tc_collision *world,
-                          struct tc_obstacles *obstacles, uint32_t perso_first) {
+                          struct tc_obstacles *obstacles, uint32_t perso_first, uint32_t variety) {
     const tcx_level *data = level->custom;
     tcx_course *course = tcx_course_read(ai_data, ai_size);
     uint32_t cars = data ? data->vehicle_count : 0;
+    bool water = data && data->has_water;
     tcx_play *x;
     uint32_t i, k;
-    if (!cars && !course) return NULL;
+    if (!cars && !course && !water) return NULL;
     if (!(x = (tcx_play *)tc_calloc(1, sizeof(*x)))) { tcx_course_free(course); return NULL; }
     x->level = level;
     x->world = world;
     x->obstacles = obstacles;
     x->ride.vehicle = -1;
     x->course = course;
+    x->water = water ? data->water : -INFINITY;
     if (course && course->wall_count && !tc_collision_add(world, course->walls, 3 * course->wall_count, WALL_FLOOR)) {
+        tcx_play_free(x);
+        return NULL;
+    }
+    if ((cars || water) && !(x->life = tcx_life_create(level, world, variety))) {
         tcx_play_free(x);
         return NULL;
     }
     if (!cars) return x;
     x->vehicles = (tcx_vehicle *)tc_calloc(cars, sizeof(*x->vehicles));
     x->vehicle_mesh = (uint32_t *)tc_calloc(2 * cars, sizeof(*x->vehicle_mesh));
-    if (!x->vehicles || !x->vehicle_mesh) { tcx_play_free(x); return NULL; }
+    x->vehicle_paint = (uint16_t *)tc_calloc(cars, sizeof(*x->vehicle_paint));
+    if (!x->vehicles || !x->vehicle_mesh || !x->vehicle_paint) { tcx_play_free(x); return NULL; }
     for (i = 0; i < cars; i++) {
         const tcx_vehicle_data *d = &data->vehicles[i];
         uint32_t first = perso_first;
         tcx_vehicle_init(&x->vehicles[i], d, &level->persos[d->prso].world, world);
+        x->vehicles[i].water = x->water;
         for (k = 0; k < d->prso; k++) first += level->persos[k].part_count;
         x->vehicle_mesh[2 * i] = first;
         x->vehicle_mesh[2 * i + 1] = level->persos[d->prso].part_count;
+        /* its paint: its own, or one of its paints at random, a fresh pick each play (the user, 2026-12-14) */
+        x->vehicle_paint[i] = !d->paint_count ? (uint16_t)TCX_VEHICLE_RANDOM_PAINT
+                            : d->paint != TCX_VEHICLE_RANDOM_PAINT ? d->paint : (uint16_t)(mix(variety, i) % d->paint_count);
     }
     x->vehicle_count = data->vehicle_count;
     return x;
@@ -100,7 +127,9 @@ void tcx_play_free(tcx_play *x) {
     if (!x) return;
     tc_free(x->vehicles);
     tc_free(x->vehicle_mesh);
+    tc_free(x->vehicle_paint);
     tcx_course_free(x->course);
+    tcx_life_free(x->life);
     tc_free(x);
 }
 
@@ -112,7 +141,7 @@ bool tcx_course_end(const tcx_play *x, tc_vec3 *end) {
     return true;
 }
 
-const char *tcx_prompt(const tcx_play *x) { return x && x->prompting ? TCX_FINISH_PROMPT : NULL; }
+const char *tcx_prompt(const tcx_play *x) { return !x ? NULL : x->prompting ? TCX_FINISH_PROMPT : tcx_life_notice(x->life); }
 
 static uint32_t clock_ms(float seconds) {
     double ms = (double)seconds * 1000.0 + 0.5;
@@ -132,9 +161,12 @@ static tc_ai_hud_slot hud_slot(uint8_t kind, uint16_t text, float y, int32_t val
     return s;
 }
 
+tc_ai_hud_slot tcx_hud_clock(uint16_t text, float y, int32_t ms) { return hud_slot(TC_AI_HUD_CLOCK, text, y, ms); }
+
 uint32_t tcx_hud_slots(const tcx_play *x, tc_ai_hud_slot *slots, uint32_t max) {
     uint32_t n = 0;
     if (!x) return 0;
+    n = tcx_life_hud_slots(x->life, slots, max, x->record_ms);
     if (n < max && x->start_text && fmodf(x->time, 2 * START_BLINK) < START_BLINK) {
         slots[n] = hud_slot(TC_AI_HUD_STRING, START_TEXT, START_TEXT_Y, 0);
         slots[n++].backdrop = 1;
@@ -223,6 +255,24 @@ static void car_abort(void *self, tc_player *player) {
     land(x, player);
 }
 
+/* Ed on his own feet (not riding): his last dry ground noted, and back there when he has sunk under the sea in the
+ * open (tcx_sunk: a tunnel's or a pier's roof over him keeps him where he is). */
+static void keep_dry(tcx_play *x, tc_player *p, float step, tcx_events *out) {
+    if (!isfinite(x->water) || step <= 0 || x->ride.phase != TCX_RIDE_NONE) return;
+    tcx_dry_note(&x->ed_dry, p->position, p->heading, p->grounded && p->position.z > x->water + 0.3f, step);
+    if (!tcx_sunk(x->world, p->position, x->water, TCX_WATER_SINK)) return;
+    if (out->sound_count < TCX_MAX_SOUNDS) { /* a splash where he went in */
+        tcx_sound *s = &out->sounds[out->sound_count++];
+        memset(s, 0, sizeof(*s));
+        s->event = (uint16_t)(TCX_SOUND_BASE + TCX_SND_SPLASH);
+        s->source.kind = TC_SOUND_OTHER;
+        s->source.emitter = TC_SOUND_EMITTER_POINT;
+        s->source.at = tc_v3(p->position.x, p->position.y, x->water);
+    }
+    if (x->ed_dry.has) tc_player_teleport(p, tc_v3_add(x->ed_dry.position, tc_v3(0, 0, 0.3f)), x->ed_dry.heading);
+    else tc_player_respawn(p);
+}
+
 bool tcx_holds_action(const tcx_play *x) { return x && x->action_held; }
 
 bool tcx_holds_shoot(const tcx_play *x) { return x && x->shoot_held; }
@@ -246,6 +296,7 @@ bool tcx_update(tcx_play *x, const tcx_host *h, float dt, tcx_events *out) {
     if (!(h->held & RIDE_ACTION)) x->action_held = false;
     if (!(h->held & FINISH_SHOOT)) x->shoot_held = false;
     course_clock(x, h, step, out);
+    if (!h->held_back) keep_dry(x, h->player, step, out);
     finish(x, h, (h->held & FINISH_SHOOT) && !x->shoot_held && !h->held_back && !h->paused, out);
     press = (h->held & RIDE_ACTION) && !x->action_held && !h->held_back && !h->paused;
     if (out->cover) return false;
@@ -260,6 +311,24 @@ bool tcx_update(tcx_play *x, const tcx_host *h, float dt, tcx_events *out) {
         if (c->data->collision_id != 0xFFFF && (ob = tc_obstacles_find(x->obstacles, c->data->collision_id)) != NULL)
             tc_obstacle_pose_static(ob, &w);
     }
+    {   /* the city round him: the car's sounds, the radio, stunts, the race, the sea, the birds, the pedestrians */
+        tcx_life_frame f;
+        tcx_vehicle_input in = drive_input(h->held, h->move_x, h->move_y);
+        bool driving = r->phase == TCX_RIDE_DRIVING && r->vehicle >= 0;
+        memset(&f, 0, sizeof(f));
+        f.main = h->player->position;
+        f.main_velocity = h->player->velocity;
+        f.car = driving ? &x->vehicles[r->vehicle] : NULL;
+        f.active = !h->held_back && !h->paused;
+        f.throttle = driving && f.active ? in.throttle : 0;
+        f.handbrake = driving && f.active && in.handbrake;
+        f.horn = driving && f.active && (h->held & HORN);
+        f.radio = driving && (h->held & RADIO) && !x->lateral_held;
+        f.record_ms = h->record_ms;
+        x->record_ms = h->record_ms;
+        tcx_life_update(x->life, &f, step, out);
+    }
+    x->lateral_held = (h->held & RADIO) != 0;
     if (r->phase == TCX_RIDE_NONE && press && h->may_start) {
         for (k = 0; k < x->vehicle_count; k++)
             if (tcx_ride_in_reach(&x->vehicles[k], h->player->position)) {
@@ -361,9 +430,42 @@ static const tcx_vehicle *vehicle_of(const tcx_play *x, uint32_t perso) {
 
 bool tcx_perso_pose(const tcx_play *x, uint32_t perso, tc_mat34 *world) {
     const tcx_vehicle *c = vehicle_of(x, perso);
-    if (!c) return false;
+    float clock;
+    if (!c) return x && tcx_life_perso_pose(x->life, perso, world, &clock);
     *world = tcx_vehicle_world(c);
     return true;
+}
+
+int32_t tcx_part_texture(const tcx_play *x, uint32_t perso, uint32_t part, int32_t texture) {
+    uint32_t k, j;
+    for (k = 0; x && k < x->vehicle_count; k++) {
+        const tcx_vehicle_data *d = x->vehicles[k].data;
+        if (d->prso != perso) continue;
+        if (x->vehicle_paint[k] == TCX_VEHICLE_RANDOM_PAINT) return texture;
+        for (j = 0; j < d->painted_count; j++)
+            if (d->painted[j] == part) return d->paint_texture[x->vehicle_paint[k]][j];
+        return texture;
+    }
+    return texture;
+}
+
+bool tcx_perso_clock(const tcx_play *x, uint32_t perso, float *t) {
+    tc_mat34 world;
+    return x && !vehicle_of(x, perso) && tcx_life_perso_pose(x->life, perso, &world, t);
+}
+
+bool tcx_sound_place(const tcx_play *x, uint32_t k, tc_vec3 *at, float *gain, float *pitch) {
+    return x && tcx_life_sound_place(x->life, k, at, gain, pitch);
+}
+
+void tcx_frame_look(const tcx_play *x, struct tc_view_frame *frame) {
+    if (x) tcx_life_frame_look(x->life, frame);
+}
+
+bool tcx_next_daylight(tcx_play *x) { return x && tcx_life_next_daylight(x->life); }
+
+uint16_t tcx_play_vehicle_paint(const tcx_play *x, uint32_t i) {
+    return x && i < x->vehicle_count ? x->vehicle_paint[i] : (uint16_t)TCX_VEHICLE_RANDOM_PAINT;
 }
 
 tc_mat34 tcx_perso_channel(const tcx_play *x, uint32_t perso, uint16_t channel) {

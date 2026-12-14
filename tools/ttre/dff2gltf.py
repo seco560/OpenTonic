@@ -18,6 +18,9 @@ the custom layer's vehicles are made from (tools/ttre/vehicle.py). What it holds
   (0, 255, 200), (185, 255, 0), (255, 60, 0)) by white; then each material's colour is baked into its own copy of its
   texture (glTF consumers such as import_gltf.py read the texture only), untextured materials get a small plain texture of
   their colour. Material alpha below 240, or a texture with soft alpha, is BLEND; a texture with hard holes is MASK.
+  convert(palette=[(R, G, B), ...]) also writes, for each primary-painted material, its texture in each of those paints
+  (extra images), named in the material's extras as {"paints": [texture index per paint]}: the custom layer's cars pick
+  one of them per car (tools/ttre/vehicle.py, core custom gameplay: a random paint each time the level is played).
 - glTF is Y-up: GTA (x, y, z) -> (x, z, -y), so import_gltf.py's (x, -z, y) gives GTA's axes back (the car's front +Y).
   GTA units are metres, as glTF's.
 Not converted: reflections and specular (the MatEffects / specular plugins), damage, lights, the collision (.col).
@@ -159,7 +162,8 @@ class Writer:
                 + struct.pack('<I4s', len(js), b'JSON') + js + struct.pack('<I4s', len(self.bin), b'BIN\0') + bytes(self.bin))
 
 
-def convert(dff_path, out_path, txd_path=None, primary=DEFAULT_PAINT, secondary=DEFAULT_PAINT2, extras=(), everything=False):
+def convert(dff_path, out_path, txd_path=None, primary=DEFAULT_PAINT, secondary=DEFAULT_PAINT2, extras=(), everything=False,
+            palette=()):
     clump = rw.read_dff(open(dff_path, 'rb').read())
     if txd_path is None:
         stem = os.path.splitext(dff_path)[0] + '.txd'
@@ -192,29 +196,43 @@ def convert(dff_path, out_path, txd_path=None, primary=DEFAULT_PAINT, secondary=
     out = Writer()
     images, materials = {}, {}
 
+    def image(label, color, rgba, w, h):
+        ikey = (label, color)
+        if ikey not in images:
+            out.doc['images'].append({'name': label, 'mimeType': 'image/png', 'bufferView': out.view(png(w, h, rgba))})
+            out.doc['textures'].append({'sampler': 0, 'source': len(out.doc['images']) - 1})
+            images[ikey] = len(out.doc['textures']) - 1
+        return images[ikey]
+
+    def painted(tex, color):
+        """The material's texture (or plain colour) in `color` (RGBA, the paint replaced already)."""
+        if tex:
+            rgba = tinted(tex, color[:3] + (255,)) if color[:3] != (255, 255, 255) else tex.rgba
+            if color[3] < OPAQUE_ALPHA:
+                rgba = tinted(rw.Texture(tex.name, tex.width, tex.height, rgba), (255, 255, 255, color[3]))
+            return rgba, tex.width, tex.height, tex.name
+        solid = color[:3] + ((255,) if color[3] >= OPAQUE_ALPHA else color[3:])
+        return bytes(solid) * 16, 4, 4, 'colour_%02x%02x%02x' % color[:3]
+
     def material(m):
         color = paint(m.color, primary, secondary)
         tex = textures.get(m.texture.lower()) if m.texture else None
         key = (tex.name if tex else None, color)
         if key in materials:
             return materials[key]
-        if tex:
-            rgba = tinted(tex, color[:3] + (255,)) if color[:3] != (255, 255, 255) else tex.rgba
-            if color[3] < OPAQUE_ALPHA:
-                rgba = tinted(rw.Texture(tex.name, tex.width, tex.height, rgba), (255, 255, 255, color[3]))
-            w, h, label = tex.width, tex.height, tex.name
-        else:
-            solid = color[:3] + ((255,) if color[3] >= OPAQUE_ALPHA else color[3:])
-            rgba, w, h, label = bytes(solid) * 16, 4, 4, 'colour_%02x%02x%02x' % color[:3]
+        variants = None
+        if palette and tuple(m.color[:3]) == PRIMARY:  # the texture in each paint of the palette
+            variants = []
+            for k, c in enumerate(palette):
+                prgba, pw, ph, plabel = painted(tex, tuple(c) + (m.color[3],))
+                variants.append(image(f'{plabel}_paint{k}', tuple(c), prgba, pw, ph))
+        rgba, w, h, label = painted(tex, color)
         mode = alpha_mode(rgba, color[3])
-        ikey = (label, color)
-        if ikey not in images:
-            out.doc['images'].append({'name': label, 'mimeType': 'image/png', 'bufferView': out.view(png(w, h, rgba))})
-            out.doc['textures'].append({'sampler': 0, 'source': len(out.doc['images']) - 1})
-            images[ikey] = len(out.doc['textures']) - 1
-        entry = {'name': label, 'pbrMetallicRoughness': {'baseColorTexture': {'index': images[ikey]},
+        entry = {'name': label, 'pbrMetallicRoughness': {'baseColorTexture': {'index': image(label, color, rgba, w, h)},
                                                          'metallicFactor': 0.0, 'roughnessFactor': 0.8},
                  'alphaMode': mode}
+        if variants:
+            entry['extras'] = {'paints': variants}
         if mode == 'MASK':
             entry['alphaCutoff'] = 0.5
         out.doc['materials'].append(entry)

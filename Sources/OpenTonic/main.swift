@@ -387,6 +387,10 @@ final class GameView: MTKView {
             updateTitle()
             return
         }
+        if event.keyCode == 45 {  // N: the next time of day, where custom gameplay has one (an imported city: day, dusk)
+            if !event.isARepeat { tc_viewer_next_daylight(v) }
+            return
+        }
         if event.keyCode == 4 {  // H: the HUD's auto-hide (as the menus' OPTIONS; kept)
             if !event.isARepeat { HudSettings.toggle(v); updateTitle() }
             return

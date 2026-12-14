@@ -968,6 +968,10 @@ static void level_key(app *a, const SDL_KeyboardEvent *k) {
         update_title(a);
         return;
     }
+    if (sc == SDL_SCANCODE_N) {  /* N: the next time of day, where custom gameplay has one (an imported city: day, dusk) */
+        if (!k->repeat) tc_viewer_next_daylight(v);
+        return;
+    }
     if (sc == SDL_SCANCODE_H) {  /* H: the HUD's auto-hide (as the menus' OPTIONS; kept) */
         if (!k->repeat) {
             a->hud_auto_hide = !a->hud_auto_hide;

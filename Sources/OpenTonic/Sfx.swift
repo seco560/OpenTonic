@@ -112,14 +112,16 @@ private final class Mixer: @unchecked Sendable {
         }
     }
 
-    /// New gains for a slot, if it still holds that start; nil: it ends.
-    func set(_ slot: Int, serial: UInt32, _ mix: tc_sound_mix?) {
+    /// New gains for a slot, if it still holds that start; nil: it ends. pitch > 0: its pitch now (a custom emitter's:
+    /// tc_viewer_sound_pitch), else the one it started with.
+    func set(_ slot: Int, serial: UInt32, _ mix: tc_sound_mix?, pitch: Float = 0) {
         locked {
             guard voices[slot].samples != nil, voices[slot].serial == serial else { return }
             guard let mix else { voices[slot].samples = nil; return }
             voices[slot].left = mix.left
             voices[slot].right = mix.right
             voices[slot].rear = mix.rear
+            if pitch > 0 { voices[slot].pitch = Double(pitch) }
         }
     }
 
@@ -398,6 +400,8 @@ final class Sfx {
             var mix = tc_sound_mix()
             let alive = withUnsafePointer(to: source) { tc_viewer_sound_mix(v, $0, e.volume, dolby, &mix) }
             if !alive { continue }  // its perso was already taken out
+            let pitch = withUnsafePointer(to: source) { tc_viewer_sound_pitch(v, $0) }
+            if pitch > 0 { voice.pitch = Double(pitch) }  // custom gameplay's (a car's engine)
             voice.left = mix.left
             voice.right = mix.right
             voice.rear = mix.rear
@@ -417,7 +421,7 @@ final class Sfx {
             if !alive {
                 mixer.set(slot, serial: serial, nil)
             } else if voice.follow || all {
-                mixer.set(slot, serial: serial, mix)
+                mixer.set(slot, serial: serial, mix, pitch: withUnsafePointer(to: voice.source) { tc_viewer_sound_pitch(v, $0) })
             }
         }
     }

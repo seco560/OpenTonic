@@ -1629,12 +1629,36 @@ LibertyCity2001 is a GTA III car mod (files/sources/Vehicles/manana: the Mazda M
   the rear's, the rear tyres stiffer), the drive uses up some of the rear's grip (power oversteer out of slow corners), the
   handbrake (Jump / Space) leaves the rear 40 % of its grip, eased in over 0.1 s and back over 0.35 s (the user found the first
   version's drift "dodgy": it snapped both ways), and the steering lock opens up again while it slides, to catch it; below
-  3 u/s and in reverse the plain bicycle model, blended into the tyres' up to 7 u/s. Fast (Shift) hops it (7.2 u/s up, about
-  1.3 high, one per press); it keeps turning in the air. The body is drawn on
+  3 u/s and in reverse the plain bicycle model, blended into the tyres' up to 7 u/s. Fast (Shift) hops it (9.4 u/s up, about
+  2.2 high, one per press; 7.2 and 1.3 until 2026-12-14, when the user "cannot drive off bridges": Liberty City's
+  parapets are 1.2 to 1.8 high); it keeps turning in the air. The body is drawn on
   springs: nose up under power, down braking, leaning out of turns, bouncing on landing (Ed in the seat rides with it).
   On the ground it follows the static collision under its wheels (a ray each, steps up to 0.7, tilts with the ground,
-  falls off ledges); three spheres along the body against walls (a knock takes some of its spin); back to its start after
-  4 s in the air. Measured headless on a flat test square (scratch probe); not tuned by feel yet. The ride: Action within 1.6 of the body hops Ed into the driver's seat (0.55 s, his "jump"
+  falls off ledges). Pitch and roll follow the plane of the wheels' hits, and its speed runs along that plane (2026-12-14,
+  the user: "the car is still always parallel to the ground", which rode level up and down slopes): each wheel's ray
+  starts over where the wheel is with the car tilted and reaches 1.6 under it (TCX_VEHICLE_REACH; from over the
+  middle with the snap's 0.45 reach, the low wheels on a slope found nothing and the front ones' rays began inside a
+  flight of steps); a slope pulls it back at 9 u/s^2 per unit of grade (TCX_VEHICLE_GRADE, below the hops' gravity, or
+  it could not pull away up the park's steps by (-123, 777)). Headless (scratch harness): those steps climbed at 22
+  degrees from a standstill, the tunnel ramp driven down, the earlier vault and wall cases as before; spheres fitted to the body's box against walls, two columns of them as high as the body is wide or
+  tall (a knock takes some of its spin; until 2026-12-14 three spheres of radius about 1 reaching a metre over its roof,
+  which caught every parapet and the truss girders above it); a face the spheres touch no higher than the wheels step
+  (0.7 over the ground under it; the spheres sit in the tilted body, and the ground under each is the higher of the
+  wheels' plane there and a ray's floor, as a stair's tread rises faster than the car tilts) is not a wall: the wheels drive up onto it, so kerbs and the ramps' low barriers can be
+  driven over (since 2026-12-14; the user's second recording of that day stalled against one). A face up to 1.1
+  over the wheels' ground (TCX_VEHICLE_VAULT) that the car drives into is vaulted (tcx_vehicle.c vault; the user,
+  2026-12-14: "you should be able to drive off ledges like that without hopping"): rays at the face every 0.1 from the
+  step up find how high it reaches (Liberty City's rails and parapets are single faces with no top for a ray from
+  above to find), and the car is thrown just over it; a face still hit at 1.1 is a wall, which stops it as before.
+  Headless (scratch harness, 2026-12-14): the interchange ramp's 0.9 rails are driven over from 12 u/s at 100-128
+  degrees to them, the bridges' approach spans at 60 degrees and 20 u/s (at 30 degrees it is pushed along them), the
+  buildings' walls stop it dead at 25 u/s; at 100 degrees and 20 u/s on the ramp it stayed on the ramp's side (not
+  looked into). In the air it lands only falling (rising, the wheels' rays
+  caught a parapet's sloped inner face and stood it on it); back to its start after 4 s in the air, and back on the last
+  dry ground it stood on (tcx_dry: a second or two back, never the edge it just went over) when it sinks 0.8 under a
+  level's sea (below). Liberty City's truss bridges have a 2.2 girder over their parapets: no hop clears those (nor in
+  GTA III); their approach spans and the others can be hopped off at an angle with a run-up (scratch harness,
+  2026-12-14). Measured headless on a flat test square (scratch probe); not tuned by feel yet. The ride: Action within 1.6 of the body hops Ed into the driver's seat (0.55 s, his "jump"
   clip stretched over the arc, kept under a ceiling), shrinking to the car's rider scale (0.42: the user asked for a
   shrunken Ed inside), where he stands in his idle, tilting with the car (the seat: GTA's ped_frontseat dummy mirrored to
   the driver's side); W / S throttle and brake, A / D steer, Space (Jump) the handbrake,
@@ -1643,8 +1667,60 @@ LibertyCity2001 is a GTA III car mod (files/sources/Vehicles/manana: the Mazda M
   a cast has a car yet). The camera: the follow with the ski preset (pulled back with speed) and a chase that turns in
   behind the car (tc_cam_target.chase, critically damped, 0.35 s); the cars don't block the camera and aren't in its sight
   test. Title bar: "driving N km/h".
-- **Not done:** collisions with persos or other cars, damage, sounds, lights, a sitting pose for Ed, a prompt (the
-  imported levels have no font), the cast running while he drives.
+- **Paints (2026-12-14, the user: the Mazda was green, should be red, and "randomize the colors"):** dff2gltf
+  `palette=` writes each material whose original colour is the primary one once per palette colour (`extras.paints`:
+  the textures); vehicle.py's VEHI record lists the car's painted parts and per paint one texture each, plus the
+  car's paint (custom.py VEHICLES: the first car red, the others `None`: TCX_VEHICLE_RANDOM_PAINT). The play session
+  picks each random car's paint from vehicle.PALETTE's 16 colours by a variety number (tcx_play_create: the game's
+  seed mixed with the carry's clock, so each play from a portal differs; the level opened fresh from the picker gets the
+  same ones each time) and the drawing swaps the part's texture (tcx_part_texture). Until then every car shared one
+  .glb, painted by whichever car was converted last (green).
+- **Seas (2026-12-14):** an import's `--sea` (import_gltf.py) draws a see-through plane with no collision and writes
+  WATR (its height; tcx_level.water). It is drawn only where the open sea reaches (import_gltf sea_holes: a flood over a
+  2-unit grid from the cells with no geometry at all, stopped by the faces crossing the water's height and by land; a
+  quadtree of cells down to 2 over the holes): the GTA map's tunnel trenches and pits below its height were flooded
+  (the user, 2026-12-14). Under it by 1.2, with no roof within 12 over him (tunnels, piers: GTA III's tunnels run under
+  its sea) nor a floor within 40 under him (TCX_WATER_FLOOR: the trenches, the underpasses; the sea has no bed;
+  tcx_sunk), Ed is put back on the last dry ground he stood on (tcx_dry), from tcx_update;
+  the cars the same by themselves, 0.8 under and with the same roof test (above). The plane is a few big cells (512):
+  the viewer cuts each blended mesh into a piece per 16-unit cell (TC_VIEW_PIECE_SIZE), and 64-unit cells made some
+  12000 pieces, 240 ms a frame building the draw list. Without the custom layer the plane still draws and nothing happens under it.
+- **City life (2026-12-14, the user: "make it feel a bit less dead"; tcx_life.c, tcx_peds.c, custom.py):** on a level
+  with cars or a sea, custom gameplay keeps:
+  - **Sounds** (events.tsv rows from 0xF000, custom.py CITY_SOUNDS, borrowed from the retail and SE banks; the horn
+    synthesised): an engine loop pitched by a five-gear rev model, tyre screech from sideways slip and the handbrake,
+    landing, knock and splash one-shots, the horn on Q (Shoot) while driving. They come from custom emitters
+    (TC_SOUND_EMITTER_CUSTOM - k, placed by tcx_sound_place; tc_viewer_sound_pitch gives the frontends the engine's
+    pitch) and are pushed after the frame's tick (tc_game_custom_sounds: Ed's step starts the frame's list over).
+    Probe: PROBE_SOUNDS=1 prints them; PROBE_TRACK=S, replaying, where Ed, the eye and the moving cars are.
+  - **Ambience:** the sea's wash where open water lies around Ed (36 rays down), birds by day, crickets at dusk.
+  - **The radio** (C, Lateral, while driving): eleven retail music tracks as stations ("Radio North Plain", "Grogh
+    FM", ...), then off; the station's name shown. The notices need a font, which an import has none of: custom.py
+    copies the retail game's SPCH into the level (the user saw no text before 2026-12-14); tc_speech keeps a copy of
+    the prompt it drew (it held the pointer, and a notice rewritten in place kept its old picture).
+  - **Pedestrians** (.ttlv PEDS): retail cast records copied in (custom.py PED_KINDS: eight kinds, 24 in all; the clay
+    sheep and the duck were left out, their first poses come apart, and the spy, who has no walk), stood on their feet
+    and shrunk to 2.6 at most (custom.py ped_fit), each playing its family's own walk: a looping state with steady
+    root motion, read from the donor's CAST and its parts renumbered to that animation's channels by object
+    (custom.py cast_family_state, with_animation), walking as fast as that root motion at its drawn size, so its feet
+    keep to the ground (the records' first animations were mostly idles and cutscenes, Suzy's a 13 s scene: the user,
+    2026-12-14, "some don't have proper walk cycles"); a pause holds the pose, fleeing plays the walk faster. Placed 22-65 from Ed on pavement-like ground (flat, under open
+    sky, a kerb nearby), walking and pausing, fleeing a car that comes at them, knocked flying by one; taken away beyond
+    90 and placed again.
+  - **Stunts:** 1.2 s in the air or 15 m: "Stunt!" with the time, distance and turns.
+  - **A checkpoint race** (.ttlv RACE: custom.py RACES): retail sud0's plain blue arch on the checkpoint to reach, its
+    opening along the route, its foot on the ground there (RACE carries its fit; it floated: the user, 2026-12-14),
+    and larger far off (as far over 60 as it is, up to 6 times: a beacon, since the next checkpoint was out of sight
+    once the start was passed); near the start a notice says what it is; driven through the start at 4 u/s or more
+    (a car stands there; getting in is not a start), seven checkpoints along a loop the user drove and a finish by the first car, the next one's distance and side
+    shown, a clock and the best time on the HUD; out of the car abandons it.
+  - **Dusk** (N, both frontends; tc_viewer_next_daylight, recorded as TC_RD_DAYLIGHT): fog, sky, baked light and the
+    sky's light fade to an evening look over 3 s (tcx_frame_look).
+  The shots (2026-12-14) showed the pedestrians (their walks in a lineup), the arch on the road with its notice and
+  from 100 away, the notice text and dusk; the race was driven headless only to its first checkpoint's notice, the
+  stunts and the splash not at all; nothing of it was tuned by feel.
+- **Not done:** collisions with other cars, damage, lights, a sitting pose for Ed, traffic (the user, 2026-12-14:
+  "a lot of work"), the cast running while he drives.
 
 ## SSX Tricky courses (custom layer, 2026-11-12)
 

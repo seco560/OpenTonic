@@ -373,7 +373,10 @@ typedef struct tc_viewer {
     uint8_t *split;
     tc_vec3 *mesh_centre, *mesh_extent;
     uint32_t piece_first, piece_count, piece_cap;
-    float *blended_depth;     /* this frame's blended draws: view depth of their bounds' farthest corner */
+    /* this frame's blended draws' sort (tc_viewer_draw.c sort_blended): their keys, 2 x the cap (a merge's two
+     * halves), and the draws in their new order */
+    struct tc_blend_key *blended_keys;
+    tc_view_draw *blended_sorted;
     uint32_t blended_depth_cap;
     /* Culling (port: the levels without sectors, tc_viewer_set_aspect): the draws the camera can see, out of `draws`
      * (which stays whole: the camera's sight test reads it). cull_aspect 0: nothing culled. */
@@ -530,6 +533,10 @@ const tc_sound_source *tc_viewer_sound_sources(const tc_viewer *v);
  * own sound, the perso deactivated or removed since; a sound nobody can ever hear: tc_cast_sound_lost). The frontends call it when a sound starts, and every frame for the sounds whose event
  * follows its emitter (events.tsv's follow column) while they play. */
 bool tc_viewer_sound_mix(const tc_viewer *v, const tc_sound_source *s, float event_volume, bool dolby, tc_sound_mix *out);
+/* A sound's pitch now (1: as recorded), for custom gameplay's emitters (TC_SOUND_EMITTER_CUSTOM: a car's engine rising
+ * with its speed); 0 for every other: its voice keeps the pitch it started with. The frontends ask when it starts and,
+ * as with tc_viewer_sound_mix, every frame while it follows its emitter. */
+float tc_viewer_sound_pitch(const tc_viewer *v, const tc_sound_source *s);
 
 /* Settings (keys in the Swift and SDL frontends in brackets). */
 void tc_viewer_step_speed(tc_viewer *v, int dir);   /* [ ]: 1/4, 1/3, 1/2, 2/3, 3/4, 1, 1.5, 2 */
@@ -560,6 +567,9 @@ void tc_viewer_step_fov(tc_viewer *v, int dir);     /* , .: 5 degree steps of th
 void tc_viewer_set_fov(tc_viewer *v, float degrees);
 float tc_viewer_fov(const tc_viewer *v);
 void tc_viewer_toggle_fog(tc_viewer *v);            /* G */
+/* N: the next time of day, where custom gameplay has one (an imported city: day, dusk; tcx_next_daylight). false:
+ * nothing changed. */
+bool tc_viewer_next_daylight(tc_viewer *v);
 void tc_viewer_cycle_lighting(tc_viewer *v);        /* L: the original's lighting <-> the port's earlier one */
 void tc_viewer_cycle_sectors(tc_viewer *v);         /* K: Ed's sector + its list (default) -> all -> his alone -> ... */
 /* The main character's sector (tc_game_main: Ed's, a chameleon's while one holds the player) (TC_SECTOR_NONE: none);

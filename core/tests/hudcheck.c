@@ -506,9 +506,16 @@ static void extension(const char *dir, const char *name, const char *what) {
         check(text_ok && still && !shown && tc_v3_distance(at, tc_viewer_player(&g.v)->position) > 5, text);
     }
     on = bounds(&g.v, 4.0f / 3, b);
-    snprintf(text, sizeof text, "%s: Ed's life and lives only, on the left (the HUD's quads %.2f..%.2f of the width)", what,
-             on ? (double)b[0] : -1.0, on ? (double)b[2] : -1.0);
-    check(g.v.game->hud.left_only && on && b[2] < 0.3f, text);
+    { /* past the left: only the course's clock, "00:00:00" (drawn since 2026-12-14: its text had no font before) */
+        tc_view_hud hud;
+        int32_t ms = 0;
+        uint32_t k, right = 0, clock = clock_slots(&g.v, 5, &ms) ? 8u : 0u;
+        if (tc_viewer_hud(&g.v, 4.0f / 3, &hud))
+            for (k = 0; k < hud.count; k++) right += hud.quads[k].rect[0] >= 0.3f;
+        snprintf(text, sizeof text, "%s: Ed's life and lives on the left, besides the course's clock only (%u quads past "
+                 "0.3 of the width, the clock's %u)", what, right, clock);
+        check(g.v.game->hud.left_only && on && b[0] < 0.3f && right == clock, text);
+    }
     picture(&g.v, name, 640, 480);
     stop(&g);
 }

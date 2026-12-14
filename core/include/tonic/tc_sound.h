@@ -37,6 +37,9 @@ extern "C" {
 #define TC_SOUND_OTHER 2 /* object type B: PlaySound3DOther (PROC 146): on the perso, the default rolloff, not stopped so */
 #define TC_SOUND_EMITTER_MAIN (-1) /* tc_sound_source.emitter: the main actor (Ed, the skier) */
 #define TC_SOUND_EMITTER_POINT (-2) /* tc_sound_source.emitter: a place (tc_sound_source.at; a recorded demo's persos) */
+/* tc_sound_source.emitter: custom gameplay's emitter k at TC_SOUND_EMITTER_CUSTOM - k (k >= 0; custom/tcx.h
+ * tcx_sound_place: where it is, how loud and its pitch, asked every frame; the port's, not the game's) */
+#define TC_SOUND_EMITTER_CUSTOM (-16)
 
 /* A started sound's emitter (tc_viewer_sound_sources, parallel to tc_viewer_sounds' events). */
 typedef struct tc_sound_source {

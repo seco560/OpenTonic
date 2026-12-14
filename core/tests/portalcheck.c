@@ -518,6 +518,8 @@ static int tcv_same(const char *a, const char *b) {
 
 /* The custom layer's portals (tools/ttre/custom.py, 2026-11-14): whether `name` in `dir` has a portal whose level change
  * goes to `dest` (its files there and the layer run): -1 the level is not there, 0 no such portal, 1 yes. */
+static int failures;
+
 static int has_custom_portal(const char *dir, const char *name, const char *dest) {
     char path[1024];
     size_t size;
@@ -526,7 +528,14 @@ static int has_custom_portal(const char *dir, const char *name, const char *dest
     int k;
     snprintf(path, sizeof(path), "%s/%s.ttai", dir, name);
     if (!(ai = read_file(path, &size))) return -1;
-    if (tc_ai_model_load(&m, ai, size) != TC_OK) { free(ai); return -1; }
+    if (tc_ai_model_load(&m, ai, size) != TC_OK) { /* there but refused (a stale copy): a failure, not a skip (until
+                                                      * 2026-12-14 LibertyCity2001's stale .ttai, Ed without his AI there,
+                                                      * passed this check as "no arch") */
+        printf("  FAIL  %s does not load\n", path);
+        failures++;
+        free(ai);
+        return -1;
+    }
     k = find_portal(&m, TC_AI_POP_LEVEL, dest, 0);
     tc_ai_model_free(&m);
     free(ai);
@@ -645,7 +654,6 @@ static float arrive_before(const char *dir, const char *name, const char *place,
     return d;
 }
 
-static int failures;
 static void check(int ok, const char *what) {
     printf("  %s  %s\n", ok ? "ok  " : "FAIL", what);
     if (!ok) failures++;

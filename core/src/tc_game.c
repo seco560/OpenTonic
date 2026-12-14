@@ -89,7 +89,10 @@ tc_game *tc_game_create(const tc_game_desc *desc) {
         if (g->main.has_driver) g->main.driver.sight = &g->sight;
     }
     g->use_ai = g->main.has_driver;
-    g->custom = tcx_play_create(l, desc->ai_data, desc->ai_size, &g->world, &g->obstacles, desc->perso_first);
+    /* the cars' random paints: by the session's seed and Ed's clock as the last level left it (how long he has played:
+     * a level opened afresh has seed 0 and no carry, and so the same paints) */
+    g->custom = tcx_play_create(l, desc->ai_data, desc->ai_size, &g->world, &g->obstacles, desc->perso_first,
+                                desc->seed ^ (carry ? carry->clock_ms * 2654435761u : 0));
     g->main.custom = g->custom;
 
     g->rng = desc->seed ? desc->seed : 0x7417u;
@@ -173,6 +176,12 @@ void tc_game_sector_sounds(tc_game *g) {
     }
 }
 
+void tc_game_custom_sounds(tc_game *g) {
+    uint32_t k;
+    for (k = 0; k < g->custom_sound_count; k++) tc_game_push_sound(g, g->custom_sounds[k], &g->custom_sources[k]);
+    g->custom_sound_count = 0;
+}
+
 void tc_game_begin_frame(tc_game *g, bool action_fresh) {
     g->sound_count = 0;
     if (action_fresh) g->talk_press = true;
@@ -216,6 +225,13 @@ int tc_game_custom_frame(tc_game *g, const tc_game_input *gi, float dt) {
     }
     /* the cars; Ed getting into one hands it the main character's slot (tc_main.h) */
     if (tcx_update(g->custom, &h, dt, &out)) tc_main_take(&g->main, tcx_character(), g->custom);
+    {   /* its sounds, held until the frame is over (tc_game_custom_sounds) */
+        uint32_t k;
+        for (k = 0; k < out.sound_count && g->custom_sound_count < sizeof(g->custom_sounds) / sizeof(g->custom_sounds[0]); k++) {
+            g->custom_sounds[g->custom_sound_count] = out.sounds[k].event;
+            g->custom_sources[g->custom_sound_count++] = out.sounds[k].source;
+        }
+    }
     if (out.record_ms) { /* a course's new best time: the app takes it to keep (tc_viewer_take_course_record) */
         g->course_record = out.record_ms;
         g->course_record_new = true;

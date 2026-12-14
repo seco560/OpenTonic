@@ -272,6 +272,7 @@ void sfx_play(const tc_viewer *view) {
         v.left = mix.left, v.right = mix.right, v.rear = mix.rear;
         v.volume = e->volume, v.follow = e->follow, v.source = *src;
         v.pitch = e->spread != 0 ? tc_sound_pitch(e->spread, (int)SDL_rand(32768)) : 1; /* SND_004048e0's, for its life */
+        { float p = tc_viewer_sound_pitch(view, src); if (p > 0) v.pitch = p; } /* custom gameplay's (a car's engine) */
         if (!open_device()) continue; /* no audio: nothing is rendered, so nothing would ever end */
         lock();
         int got = tc_mixer_start(m, &v);
@@ -296,6 +297,7 @@ void sfx_update(const tc_viewer *view) {
         if (!tc_viewer_sound_mix(view, &v->source, v->volume, sfx.dolby, &mix)) { tc_mixer_stop(m, i); continue; }
         if (!v->follow && !all) continue;
         v->left = mix.left, v->right = mix.right, v->rear = mix.rear;
+        { float p = tc_viewer_sound_pitch(view, &v->source); if (p > 0) v->pitch = p; } /* custom gameplay's: its pitch now */
     }
     unlock();
 }

@@ -32,8 +32,14 @@ extern "C" {
  *   id (its PCOL entry's perso id, 0xFFFF none), f32 box_lo[3], f32 box_hi[3] (the body's bounds, car axes: front -Y,
  *   left +X, z = 0 where the wheels touch the ground), u16 n_wheels, u16 0, n_wheels x { u16 channel, u8 steers, u8 0,
  *   f32 centre[3], f32 radius } (car axes), f32 seat[3] (Ed's feet while he drives, car axes), f32 rider_scale (his
- *   size there), u16 name_len, utf8 name } */
+ *   size there), u16 name_len, utf8 name, padding to 4;
+ *   its paints (since 2026-12-14): u16 n_painted, u16 n_paints, u16 paint (the one it wears; 0xFFFF: a random one each
+ *   play, tcx_play_create), u16 0, n_painted x u16 part (its PRSO entry's parts GTA paints in the primary colour, near
+ *   and far), padding to 4, n_paints x n_painted x i32 texture (each part's texture in that paint) } */
 #define TCX_VEHICLE_MAX_WHEELS 8
+#define TCX_VEHICLE_MAX_PAINTED 16
+#define TCX_VEHICLE_MAX_PAINTS 32
+#define TCX_VEHICLE_RANDOM_PAINT 0xFFFFu
 typedef struct tcx_vehicle_wheel {
     uint16_t channel;
     bool steers;
@@ -49,12 +55,20 @@ typedef struct tcx_vehicle_data {
     tc_vec3 seat;                    /* where Ed's feet are while he drives (car axes) */
     float rider_scale;               /* his size there */
     char name[32];
+    uint16_t painted_count, paint_count; /* its painted parts, its paints (0: it wears what its parts are made with) */
+    uint16_t paint;                  /* the paint it wears, TCX_VEHICLE_RANDOM_PAINT: one picked each play */
+    uint16_t painted[TCX_VEHICLE_MAX_PAINTED];
+    int32_t paint_texture[TCX_VEHICLE_MAX_PAINTS][TCX_VEHICLE_MAX_PAINTED];
 } tcx_vehicle_data;
 
 #define TCX_VEHICLE_TICK (1.0f / 60)
 #define TCX_VEHICLE_SUBSTEPS 2           /* the tyres' forces per tick */
 /* Engine and brakes (accelerations, u/s^2; the units are about metres): */
 #define TCX_VEHICLE_ENGINE_ACCEL 7.0f    /* from standing, while the power allows (0-100 km/h in about 5 s) */
+/* u/s^2 along a slope per unit of its grade (its sine): less than the fall's TCX_VEHICLE_GRAVITY, which is a game's (the
+ * hops), or it could not pull away up a steep street (2026-12-14: the car tilts with the ground since, and the grade
+ * held it at the foot of a park's steps) */
+#define TCX_VEHICLE_GRADE 9.0f
 #define TCX_VEHICLE_ENGINE_POWER 230.0f  /* u^2/s^3: the drive is at most this / speed (falls off as it speeds up) */
 #define TCX_VEHICLE_AERO 0.0028f         /* drag x speed^2: with the power, a top speed of about 41 u/s (148 km/h) */
 #define TCX_VEHICLE_ROLL 0.6f            /* rolling resistance */
@@ -83,10 +97,24 @@ typedef struct tcx_vehicle_data {
 #define TCX_VEHICLE_SLIDE_LOCK 0.5f      /* rad of slip at which the full lock is back (to catch a slide) */
 #define TCX_VEHICLE_STEER_RATE 3.5f      /* rad/s towards the wanted angle (back to straight at twice that) */
 #define TCX_VEHICLE_GRAVITY 20.0f
-#define TCX_VEHICLE_HOP 7.2f             /* u/s up on Jump (about 1.3 high at this gravity) */
+#define TCX_VEHICLE_HOP 9.4f             /* u/s up on Fast (about 2.2 high at this gravity: over a bridge's parapet, 1.2 to 1.8 in Liberty City; 7.2, 1.3 high, until 2026-12-14) */
 #define TCX_VEHICLE_STEP 0.7f            /* the wheels' rays start this far above them: kerbs and steps it climbs */
 #define TCX_VEHICLE_SNAP 0.45f           /* ground this far below the wheels still holds it (down a ramp, off a kerb) */
+/* How far below the car each wheel looks for its ground: on a slope the uphill and downhill wheels stand well above and
+ * below its middle (until 2026-12-14 they looked TCX_VEHICLE_SNAP down, and on a steep one the low wheels found
+ * nothing: it rode level on the high ones; the user: "always parallel to the ground"). */
+#define TCX_VEHICLE_REACH 1.6f
 #define TCX_VEHICLE_FALL_RESET 4.0f      /* s in the air: put back at the start */
+/* Driven fast and at an angle into a wall no higher than TCX_VEHICLE_VAULT over the ground (nothing there at that height
+ * in front: a rail, a barrier), it vaults it instead of stopping: up enough to clear its top, its speed kept, and walls up
+ * to that top let through until it lands (the user, 2026-12-14: "you should be able to drive off ledges like that
+ * without hopping"; Liberty City's ramps are lined with 0.9 concrete barriers). */
+#define TCX_VEHICLE_VAULT 1.1f
+#define TCX_VEHICLE_VAULT_SPEED 8.0f     /* u/s into the wall, at least ... */
+#define TCX_VEHICLE_VAULT_ANGLE 0.35f    /* ... and that share of its speed (about 20 degrees): scrapes along don't */
+#define TCX_VEHICLE_VAULT_SLOPE 0.4f     /* a ramp's barrier, rising with it ahead of the car: this much more */
+#define TCX_VEHICLE_VAULT_STEP 0.1f      /* its height measured this finely */
+#define TCX_VEHICLE_SINK 0.8f            /* this far under a level's water (tcx_level.water): back on dry land */
 /* The body on its springs (drawn only: the wheels and the collision don't move with it): it pitches with the
  * acceleration, leans out of the turns, bounces on landing. */
 #define TCX_VEHICLE_BODY_PITCH 0.004f    /* rad per u/s^2 along */
@@ -94,6 +122,36 @@ typedef struct tcx_vehicle_data {
 #define TCX_VEHICLE_BODY_FREQ 9.0f       /* rad/s, the springs' */
 #define TCX_VEHICLE_BODY_DAMP 0.45f      /* share of critical damping: a little overshoot */
 #define TCX_VEHICLE_CHASE_TIME 0.35f     /* s: the play camera turns in behind the car being driven (tc_cam_target.chase) */
+
+/* The last dry ground a body stood on, a second or two back: where it is put back when it sinks under a level's water
+ * (.ttlv WATR, tcx_level.water). Each TCX_DRY_EVERY seconds on dry ground the spot taken the time before becomes it,
+ * so it is never the edge it just went over. */
+#define TCX_DRY_EVERY 1.0f
+typedef struct tcx_dry {
+    tc_vec3 position, candidate;
+    float heading, candidate_heading;
+    float time;                      /* s on dry ground since the candidate was taken */
+    bool has, has_candidate;
+} tcx_dry;
+void tcx_dry_note(tcx_dry *d, tc_vec3 position, float heading, bool on_dry_ground, float dt);
+/* A roof within TCX_WATER_ROOF over the water (a tunnel's, a pier's: GTA III's tunnels run under its sea) keeps a body
+ * sunk under it where it is. true: at is more than sink under water (-INFINITY: none) with no such roof over it nor a
+ * floor under it (TCX_WATER_FLOOR). */
+#define TCX_WATER_ROOF 12.0f
+/* Nor is one with a floor within TCX_WATER_FLOOR under it: an imported sea without a bed (the GTA map's) leaves only its
+ * tunnels' ramps and underpasses as ground below it, and the sea is not drawn over those (import_gltf sea_holes; they
+ * were flooded until 2026-12-14). */
+#define TCX_WATER_FLOOR 40.0f
+bool tcx_sunk(tc_collision *world, tc_vec3 at, float water, float sink);
+
+/* A pedestrian of .ttlv PEDS (tcx_life.h): a level perso walked about by custom gameplay. */
+typedef struct tcx_ped_data {
+    uint16_t prso;
+    float speed;                     /* u/s walking (fleeing: TCX_PED_FLEE_SPEED) */
+    float turn;                      /* rad added to its heading: where its model's front is (0: local -Y, as Ed's) */
+    float scale;                     /* its size, times its record's own */
+    float x, y, lift;                /* its first pose's middle (model units), stood on: its lowest point under its origin */
+} tcx_ped_data;
 
 typedef struct tcx_vehicle_input {
     float throttle;                  /* -1 (brake, then reverse) .. 1 */
@@ -126,6 +184,16 @@ typedef struct tcx_vehicle {
     float pitch, roll, heave;        /* the body on its springs: nose up, left side down (rad), up (units) */
     float pitch_rate, roll_rate, heave_rate;
     float pitch_prev, roll_prev, heave_prev;
+    float vault_top;                 /* vaulting a barrier: walls touched up to this height let through until it lands
+                                        (-INFINITY: not vaulting) */
+    float water;                     /* the level's water (tcx_level.water), -INFINITY none: set after tcx_vehicle_init */
+    tcx_dry dry;                     /* where it goes back to when it sinks under that water */
+    /* what the last tcx_vehicle_update went through (its sounds, tcx_life.c): */
+    float landed;                    /* u/s down onto the ground, the hardest landing (0 none) */
+    float knock;                     /* u/s into a wall, the hardest knock (0 none) */
+    bool splashed;                   /* into the sea (put back since): at splash_at */
+    tc_vec3 splash_at;
+    float slip;                      /* u/s sideways on the ground now (a slide's) */
 } tcx_vehicle;
 
 /* At `placement` (row-major 3x4, as a perso's world: its local -Y the front), dropped onto the ground below it. */

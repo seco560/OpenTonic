@@ -46,6 +46,7 @@ import TonicCore
         let n = step.numbers
         switch (step.command, n.count) {
         case ("firstperson", 0): tc_viewer_toggle_first_person(v)
+        case ("daylight", 0): _ = tc_viewer_next_daylight(v)  // the N key: custom gameplay's next time of day
         case ("place", 3...):  // x y z [heading]
             guard let p = tc_viewer_player(v) else { return }
             tc_player_teleport(UnsafeMutablePointer(mutating: p), tc_vec3(x: n[0], y: n[1], z: n[2]),

@@ -178,6 +178,11 @@ typedef struct tc_game {
     uint32_t sound_count;
     uint32_t sound_rng;
     uint16_t sound_sector;       /* the main character's sector at the last tc_game_sector_sounds (TC_SECTOR_NONE: none) */
+    /* Custom gameplay's sounds of this frame (tc_game_custom_frame), held until tc_game_custom_sounds: Ed's step,
+     * after it, starts the frame's list over. */
+    uint16_t custom_sounds[8];
+    tc_sound_source custom_sources[8];
+    uint32_t custom_sound_count;
 
     /* The level's scripted pictures (PROC 210; docs/SE.md "The outro"). A picture holds the game (Ed, the cast, the
      * clock) for its time, as the original's main loop waits on it; port: a fresh Jump, Action or Shoot skips it. */
@@ -252,6 +257,8 @@ void tc_game_pick_sounds(tc_game *g);
 /* After the frame: when the main character went into another sector, the sound events of that sector's list for the
  * one left or for any (.ttlv SSEV: the Special Edition's music and ambiences), flat. */
 void tc_game_sector_sounds(tc_game *g);
+/* After the frame: custom gameplay's sounds of the frame (custom/tcx.h tcx_events.sounds) into its list. */
+void tc_game_custom_sounds(tc_game *g);
 /* No HUD over a covered screen or the loading screen; it comes back, sliding in, with the reveal. */
 bool tc_game_hud_covered(const tc_game *g);
 /* Who the player plays now: the one place the host asks (docs/ARCHITECTURE.md stage 3). The exe's main-character list

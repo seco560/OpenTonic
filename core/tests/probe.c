@@ -40,6 +40,8 @@
  *                                 dsgK, or d (how far from Ed along the ground)
  * Audits while a recording replays (-r), by environment: PROBE_CLIP=1 (the eye inside a drawn perso, or the near plane
  * in one; PROBE_CLIP_ALL=1 counts see-through ones too), PROBE_CAMCUT=1 (the eye pulled in at once, what lies between).
+ * Any run: PROBE_SOUNDS=1 (the sounds each frame starts, custom gameplay's engine pitch and its prompt); a replay:
+ * PROBE_TRACK=S (Ed's place, the eye and the moving cars every S seconds).
  * Exit 0, or 1 with the reason on a command it could not do. */
 #include <ctype.h>
 #include <dirent.h>
@@ -472,6 +474,41 @@ static void cars(void) {
 static float heading_to(tc_vec3 from, tc_vec3 to) { return atan2f(to.x - from.x, -(to.y - from.y)); }
 
 /* One frontend frame: the inputs, the update, the draw; a level change followed. */
+/* PROBE_SOUNDS=1: the sounds each frame starts (event, emitter), custom gameplay's engine pitch every half second, and
+ * custom gameplay's prompt (tcx_prompt) when it changes. */
+static void sound_audit(void) {
+    static char last[128];
+    const uint16_t *events;
+    const tc_sound_source *src = tc_viewer_sound_sources(&S.v);
+    uint32_t n = tc_viewer_sounds(&S.v, &events), i;
+    const char *prompt = tcx_prompt(tc_viewer_custom(&S.v));
+    for (i = 0; i < n; i++) {
+        tc_sound_mix mix;
+        bool heard = tc_viewer_sound_mix(&S.v, &src[i], 1, false, &mix);
+        printf("%7.2f sound %u emitter %d kind %d gain %.2f/%.2f%s\n", S.time, events[i], src[i].emitter, src[i].kind,
+               mix.left, mix.right, heard ? "" : " (silent)");
+    }
+    if (S.frame % 30 == 0) {
+        tc_sound_source e;
+        memset(&e, 0, sizeof(e));
+        e.kind = TC_SOUND_OTHER;
+        for (i = 0; i < 4; i++) {
+            float p;
+            e.emitter = TC_SOUND_EMITTER_CUSTOM - (int32_t)i;
+            p = tc_viewer_sound_pitch(&S.v, &e);
+            if (p > 0) {
+                tc_sound_mix mix;
+                tc_viewer_sound_mix(&S.v, &e, 1, false, &mix);
+                printf("%7.2f emitter %u pitch %.2f gain %.2f\n", S.time, i, p, mix.left + mix.right);
+            }
+        }
+    }
+    if (strcmp(prompt ? prompt : "", last) != 0) {
+        snprintf(last, sizeof last, "%s", prompt ? prompt : "");
+        printf("%7.2f prompt \"%s\"\n", S.time, last);
+    }
+}
+
 static int frame(void) {
     const tc_viewer_carry *pending;
     uint32_t a;
@@ -497,6 +534,7 @@ static int frame(void) {
     S.frame++;
     S.time += FRAME;
     report();
+    if (getenv("PROBE_SOUNDS")) sound_audit();
     if ((pending = tc_viewer_pending_level(&S.v)) != NULL) {
         tc_viewer_carry carry = *pending;
         char folder[512];
@@ -916,6 +954,20 @@ static int start_from_recording(const char *path, float seconds) {
         S.frame++, S.time += dt;
         if (getenv("PROBE_CLIP")) clip_audit();
         if (getenv("PROBE_CAMCUT")) cut_audit();
+        if (getenv("PROBE_SOUNDS")) sound_audit();
+        if (getenv("PROBE_TRACK") && fmodf((float)r.time, (float)atof(getenv("PROBE_TRACK"))) < dt) {
+            const tc_player *p = tc_viewer_player(&S.v);
+            uint32_t k;
+            if (p) printf("%7.2f track ed (%.1f %.1f %.1f) eye (%.1f %.1f %.1f)\n", S.time, p->position.x, p->position.y,
+                          p->position.z, S.v.camera.position.x, S.v.camera.position.y, S.v.camera.position.z);
+            for (k = 0; k < car_count(); k++) { /* the cars that move */
+                const tcx_vehicle *c = tcx_play_vehicle(S.v.game->custom, k);
+                if (tc_v3_length(c->velocity) > 1)
+                    printf("%7.2f track car %u (%.1f %.1f %.1f) speed %.1f up (%.2f %.2f %.2f) %s\n", S.time, k, c->position.x,
+                           c->position.y, c->position.z, tc_v3_length(c->velocity), c->up.x, c->up.y, c->up.z,
+                           c->grounded ? "grounded" : "in the air");
+            }
+        }
     }
     if (getenv("PROBE_CLIP")) clip_flush();
     tc_viewer_release_all(&S.v);

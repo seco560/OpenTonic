@@ -122,7 +122,8 @@ pl_mpeg): `tools/make_intro.sh mpg`, the default off macOS.
 ## Importing other models (optional)
 Any glTF 2.0 model (`.gltf` + `.bin`, or `.glb`) becomes a level to walk around as Ed:
 ```sh
-python3 -m tools.ttre.import_gltf path/to/Sponza.gltf Sponza [--scale 1] [--spawn x,y,z] [--ed bar]
+python3 -m tools.ttre.import_gltf path/to/Sponza.gltf Sponza [--scale 1] [--spawn x,y,z] [--heading h] [--ed bar]
+    [--texture-alpha 1] [--fog near,far,r,g,b] [--sea z]
 ```
 It writes `files/out/ttlv/<name>.ttlv` (+ `.ttai`: Ed's AI) and the textures as PNG in `files/out/Imported/<name>/`
 (JPEG and embedded images are converted with ffmpeg or, on macOS, sips). Y-up glTF becomes TT's Z-up; materials map
@@ -130,7 +131,11 @@ alphaMode MASK to alpha test and BLEND to transparent; every non-blended triangl
 becomes baked light (1.0 = the texture unchanged), `KHR_materials_unlit` without it = 1.0 everywhere; without either
 the viewer's sun lights it. Ed (meshes, animations, AI) comes from `--ed`'s level, by default bar (a
 cutscene level, so no portals or triggers). He starts on the highest upward-facing surface at the model's centre
-(sky domes and ceilings face down, so they are skipped), or at `--spawn` (glTF coordinates: Y is up). Re-importing
+(sky domes and ceilings face down, so they are skipped), or at `--spawn` (glTF coordinates: Y is up), facing `--heading`
+(radians). `--texture-alpha 1`, for rips that lost their materials' modes: an opaque material is drawn as its texture's
+alpha says (holes: alpha test; soft: blended), and textures mostly holes (foliage, railings) are not collision.
+`--fog`: the level's fog, also its sky colour. `--sea z` (TT units): a see-through water plane at that height, no
+collision, and the custom layer's rule that puts Ed or his car back on dry land out of it (docs/ENGINE.md "Vehicles"). Re-importing
 under the same name overwrites the level; delete `files/out/Imported/<name>/` first if the model changed a lot, or
 old PNGs stay behind. Imported levels are not part of the game data, so the build scripts never re-export them; after
 a format change, re-run their import. Good test levels: Sponza from Khronos' glTF sample assets, CC-licensed downloadable scenes on
@@ -154,7 +159,7 @@ set, nothing changes:
 - `OPENTONIC_SHOT_HOLD="action@from-to,..."`: tc_view_action numbers held over those seconds (`0@1-10` walks forward);
   one action may be held several times (`11@1-1.1,11@3-3.1`: two presses of Jump; a spoken line waits for one).
 - `OPENTONIC_SHOT_DO="seconds command args; ..."`: things done to the game at those times, as the probe's commands of the
-  same names: `firstperson`, `place x y z [heading]`, `sight perso [up]` (the look kept on a perso; 0 lets go),
+  same names: `firstperson`, `daylight` (app only: the N key, custom gameplay's next time of day), `place x y z [heading]`, `sight perso [up]` (the look kept on a perso; 0 lets go),
   `force perso behaviour`, `setdsg perso k value`, `value k v`. Persos by their id, 0 = Ed (ShotScript.swift). And
   `cam x y z yaw pitch` (degrees): free-fly with the camera there and every sector drawn, so one run can look at many places.
 

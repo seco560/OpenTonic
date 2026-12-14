@@ -6,7 +6,11 @@ spliced into a finished level for the core's toy car (core/include/tonic/custom/
   - PCOL: its collision, one box (the body's bounds from 0.2 above the ground up), so Ed bumps into it and can stand on
     it; a level without a PCOL gets one, with the player's collide set as retail Ed's (priority 127, meets persos).
   - VEHI: the record that makes it a car (tcx_vehicle.h has the layout), with the driver's seat (GTA's ped_frontseat
-    dummy mirrored across X) where Ed sits, shrunk, while he drives.
+    dummy mirrored across X) where Ed sits, shrunk, while he drives, and its paints: the parts GTA paints in the car's
+    primary colour, and their textures in each colour of the palette (PALETTE; dff2gltf.convert palette=), of which the
+    core picks one: a given one, or a random one each time the level is played (2026-12-14, the user: "randomize the
+    colors in all the different spawning places"; until then each car's paint was baked into the one .glb all the cars
+    of a model share, so every car drew in the paint of the last one converted).
   - TEXS: its textures (PNG, in <out>/Vehicles/<name>/), by path relative to the level's folder.
   - SECT, LITE when the level has them: the perso's sector (none: always drawn) and its parts' materials (the port's
     guess, ambient 0.35, diffuse 0.75: no car in the original to read).
@@ -32,6 +36,14 @@ LITE_AMBIENT, LITE_DIFFUSE = 0.35, 0.75
 FAR_OBJECT = 0x4000      # a part's far model: its object with this bit (core: TCX_PART_FAR)
 FAR_CELL = 0.08          # the far model's grain: the vertices of each cube this wide become one
 RIDER_SCALE = 0.42  # Ed in the seat, shrunk (2.17 tall -> about 0.9: his head over the windscreen of a small car)
+RANDOM_PAINT = 0xFFFF  # VEHI: the core picks the paint
+# The cars' paints (GTA III's carcols.dat kind of colours, the port's pick): the primary colour's replacement, the
+# texture multiplied by it. The first is dff2gltf's default red (Ed's first car).
+PALETTE = [
+    (168, 18, 24), (236, 236, 232), (22, 22, 24), (150, 152, 156), (32, 58, 128), (26, 92, 44), (226, 184, 28),
+    (214, 104, 22), (92, 20, 38), (78, 136, 186), (106, 76, 48), (58, 60, 64), (118, 26, 112), (28, 108, 112),
+    (198, 170, 122), (146, 196, 58),
+]
 
 
 def car_axes(p):
@@ -39,36 +51,42 @@ def car_axes(p):
     return (-p[0], p[2], p[1])
 
 
-def source_digest(dff, txd, paint):
-    h = hashlib.sha256(chunks.stamp(('dff2gltf',)).encode() + repr(paint).encode())
+def source_digest(dff, txd, palette):
+    h = hashlib.sha256(chunks.stamp(('dff2gltf',)).encode() + repr(palette).encode())
     for f in (dff, txd):
         if f and os.path.exists(f):
             h.update(open(f, 'rb').read())
     return h.hexdigest()[:16]
 
 
-def model(sources, relative, out, paint):
-    """The car's .glb in <out>/Vehicles/<name>/ from the .dff (and .txd beside it) at sources/relative, converted again only
-    when the model, its paint or the converter's code changed. Returns (name, .glb path)."""
+def model(sources, relative, out, palette=PALETTE):
+    """The car's .glb in <out>/Vehicles/<name>/ from the .dff (and .txd beside it) at sources/relative, its primary-painted
+    parts in each paint of `palette` (the first drawn by default), converted again only when the model, the palette or
+    the converter's code changed (its old PNGs cleared: read_parts writes them anew). Returns (name, .glb path)."""
     dff = os.path.join(sources, relative)
     name = os.path.splitext(os.path.basename(dff))[0]
     folder = os.path.join(out, 'Vehicles', name)
     glb = os.path.join(folder, name + '.glb')
     txd = os.path.splitext(dff)[0] + '.txd'
-    digest = source_digest(dff, txd if os.path.exists(txd) else None, paint)
+    digest = source_digest(dff, txd if os.path.exists(txd) else None, list(palette))
     mark = glb + '.stamp'
     if not (os.path.exists(glb) and os.path.exists(mark) and open(mark).read().strip() == digest):
         os.makedirs(folder, exist_ok=True)
-        dff2gltf.convert(dff, glb, None, paint)
+        for f in os.listdir(folder):
+            if f.lower().endswith('.png'):
+                os.remove(os.path.join(folder, f))
+        dff2gltf.convert(dff, glb, None, tuple(palette[0]), palette=[tuple(c) for c in palette])
         open(mark, 'w').write(digest + '\n')
     return name, glb
 
 
 def read_parts(glb, tex_dir):
-    """(body [((png, flags), [vertex], [index])], wheels [(name, steers, centre, radius, [((png, flags), verts, indices)])])
-    in the car's axes, the ground at z = 0. A vertex: (position, normal, uv)."""
+    """(body [((png, flags), [vertex], [index])], wheels [(name, steers, centre, radius, [((png, flags), verts, indices)])],
+    seat, paints {png: [its PNG in each paint of the palette]}) in the car's axes, the ground at z = 0. A vertex:
+    (position, normal, uv)."""
     doc, buffers, base = import_gltf.load_gltf(glb)
     cache = {}
+    paints = {}
     body, wheels = {}, []
     raw_wheels = []
     seat = None
@@ -87,6 +105,9 @@ def read_parts(glb, tex_dir):
             uv = import_gltf.accessor(doc, buffers, at['TEXCOORD_0']) if 'TEXCOORD_0' in at else [(0.0, 0.0)] * len(pos)
             idx = [i[0] for i in import_gltf.accessor(doc, buffers, prim['indices'])] if 'indices' in prim else list(range(len(pos)))
             png, flags = import_gltf.material_texture(doc, base, prim.get('material'), tex_dir, cache, buffers)
+            variants = doc['materials'][prim['material']].get('extras', {}).get('paints') if 'material' in prim else None
+            if variants and png:
+                paints[png] = [import_gltf.texture_png(doc, base, t, tex_dir, cache, buffers) for t in variants]
             verts, indices = groups.setdefault((png, flags), ([], []))
             first = len(verts)
             verts += [(p, n, tuple(u)) for p, n, u in zip(pos, nrm, uv)]
@@ -122,7 +143,7 @@ def read_parts(glb, tex_dir):
     if seat is not None:  # the passenger's seat dummy, mirrored to the driver's side
         x, y, z = car_axes(seat)
         seat = (-x, y, z + lift)
-    return out_body, wheels, seat
+    return out_body, wheels, seat, paints
 
 
 def simplify(verts, indices, cell=FAR_CELL):
@@ -183,10 +204,11 @@ def identity(t=(0, 0, 0)):
     return [1, 0, 0, t[0], 0, 1, 0, t[1], 0, 0, 1, t[2]]
 
 
-def splice(c, glb, name, tex_dir, ttlv_dir, world, read_textures):
-    """The car of `glb` added to the level's chunks `c` at `world` (row-major 3x4). Returns (parts, triangles, (box lo,
+def splice(c, glb, name, tex_dir, ttlv_dir, world, read_textures, paint=RANDOM_PAINT):
+    """The car of `glb` added to the level's chunks `c` at `world` (row-major 3x4), in paint `paint` (an index into the
+    palette its model was made with; RANDOM_PAINT: the core picks one each play). Returns (parts, triangles, (box lo,
     hi), wheels)."""
-    body, wheels, seat = read_parts(glb, tex_dir)
+    body, wheels, seat, paints = read_parts(glb, tex_dir)
     table = read_textures(c['TEXS'])
     before = len(table)
 
@@ -206,17 +228,27 @@ def splice(c, glb, name, tex_dir, ttlv_dir, world, read_textures):
     if seat is None:  # no seat dummy: the middle, a little over the floor
         seat = ((lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, lo[2] + 0.3)
     parts = []  # (channel, object, surface, verts, indices)
+    part_png = []  # each part's texture
     for (png, flags), verts, indices in body:
         parts.append((0, 0, surface(tex(png), flags), verts, indices))
+        part_png.append(png)
     for k, (_, _, _, _, wparts) in enumerate(wheels):
         for (png, flags), verts, indices in wparts:
             parts.append((k + 1, k + 1, surface(tex(png), flags), verts, indices))
+            part_png.append(png)
     # each part's far model after them (the same for every car of this model: made once)
     far = _far_cache.get(glb)
     if far is None:
         far = _far_cache[glb] = [simplify(verts, indices) for _, _, _, verts, indices in parts]
     near_triangles = sum(len(i) // 3 for _, _, _, _, i in parts)
+    part_png += [png for png, (_, fi) in zip(part_png, far) if fi]
     parts += [(ch, ob | FAR_OBJECT, s, fv, fi) for (ch, ob, s, _, _), (fv, fi) in zip(parts, far) if fi]
+    # its paints: the parts drawn in the primary paint (near and far), their texture in each paint (added to TEXS)
+    painted = [k for k, png in enumerate(part_png) if png in paints]
+    n_paints = min(len(paints[part_png[k]]) for k in painted) if painted else 0
+    paint_ids = [[tex(paints[part_png[k]][p]) for k in painted] for p in range(n_paints)]
+    if paint != RANDOM_PAINT and not 0 <= paint < n_paints:
+        raise SystemExit(f'{glb}: paint {paint} is not in its palette ({n_paints} paints)')
     channels = 1 + len(wheels)
     n_persos, = struct.unpack_from('<I', c['PRSO'])
     entry = struct.pack('<12f', *world) + struct.pack('<HHf', channels, 1, 1.0) + struct.pack(f'<{channels}h', -1, *[0] * len(wheels))
@@ -248,6 +280,11 @@ def splice(c, glb, name, tex_dir, ttlv_dir, world, read_textures):
     record += struct.pack('<4f', *seat, RIDER_SCALE)
     record += struct.pack('<H', len(name.encode())) + name.encode()
     record += b'\0' * (-len(record) % 4)
+    # its paints: the parts drawn in the primary paint (near and far), and their texture in each paint
+    record += struct.pack('<4H', len(painted), n_paints, paint if n_paints else RANDOM_PAINT, 0)
+    record += struct.pack(f'<{len(painted)}H', *painted) + b'\0' * (2 * len(painted) % 4)
+    for ids in paint_ids:
+        record += struct.pack(f'<{len(painted)}i', *ids)
     c['VEHI'] = struct.pack('<2H', index + 1, 0) + (vehicles[4:] if vehicles else b'') + record
 
     # SECT: its sector (none); LITE: its parts' materials, after the persos' parts already there

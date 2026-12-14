@@ -1196,6 +1196,18 @@ tc_result tc_level_load(tc_level *level, const uint8_t *data, size_t size) {
         if ((e = tcx_level_read(level, "SKIA", r->data, r->size)) != TC_OK) goto fail;
         r->offset = r->size;
     }
+    if (chunk_need(&cs, "WATR", r)) { /* optional: custom gameplay's too (an import's sea) */
+        if ((e = tcx_level_read(level, "WATR", r->data, r->size)) != TC_OK) goto fail;
+        r->offset = r->size;
+    }
+    if (chunk_need(&cs, "PEDS", r)) { /* optional: custom gameplay's too (a city's pedestrians) */
+        if ((e = tcx_level_read(level, "PEDS", r->data, r->size)) != TC_OK) goto fail;
+        r->offset = r->size;
+    }
+    if (chunk_need(&cs, "RACE", r)) { /* optional: custom gameplay's too (a city's checkpoint race) */
+        if ((e = tcx_level_read(level, "RACE", r->data, r->size)) != TC_OK) goto fail;
+        r->offset = r->size;
+    }
 
     if (chunk_need(&cs, "LITE", r)) {
         read_lite(level, r);
