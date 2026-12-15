@@ -1,0 +1,14 @@
+# Carota's red carrots (JET_DieuKRot1-3). Their first schedule turns their mechanics and animation off
+# (SetActivity(0, 0, always)) before anything posed them, so the exe draws nothing until they come out. Then they wander in
+# their pen on a type 12 glide, and PROC 27 puts them back inside its edges. Until 2026-12-15 the port drew them standing
+# from the start, and its placement cleared their ground contact: each one fell through the floor for good at the pen's
+# edge (the user's recording 2026-12-15_152853).
+carota near JET_DieuKRot1 10 run 2
+expect JET_DieuKRot1 drawn 0 0 buried_at_first
+setdsg JET_DieuKRot1 2 1  setdsg JET_DieuKRot2 2 1  setdsg JET_DieuKrot3 2 1
+run 40
+expect JET_DieuKRot1 drawn 1 1 came_out
+expect JET_DieuKRot1 z -60.5 -58.5 on_the_floor
+expect JET_DieuKRot2 z -60.5 -58.5 on_the_floor
+expect JET_DieuKrot3 z -60.5 -58.5 on_the_floor
+expect JET_DieuKRot1 b 3 5 wandering

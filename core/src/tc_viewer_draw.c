@@ -599,6 +599,7 @@ static const tc_view_draw *build_draws(tc_viewer *v, uint32_t *count, uint32_t *
             const tc_cast_anim *an;
             tc_mat34 w34;
             uint32_t ch;
+            if (!v->tape && !tc_cast_drawn(actor)) continue; /* never posed, its animation off */
             if (v->tape ? !tcv_tape_actor_pose(v, actor, &w34, &an, &s)
                         : !tc_cast_pose(&v->game->cast, actor, v->game->tick_time / TC_ED_AI_TICK, &w34, &an, &s))
                 continue;

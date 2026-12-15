@@ -36,7 +36,7 @@
  *              hp P N             hit points                 dsg P K            dsgvar K, as a float
  *              setdsg P K V       dsgvar K = V (float)         force P B          its normal behaviour made B
  *   check      expect P KEY LOW HIGH WHAT   P's KEY is within LOW .. HIGH, or the run fails (exit 1) though it goes on;
- *                                 WHAT names it (one word). KEY: b r st (behaviour, reflex, state) hp active x y z,
+ *                                 WHAT names it (one word). KEY: b r st frame (behaviour, reflex, state, its frame) drawn hp active x y z,
  *                                 dsgK, d (how far from Ed along the ground) or upz (its drawn z axis's height: 1
  *                                 upright, 0 on its side)
  * Audits while a recording replays (-r), by environment: PROBE_CLIP=1 (the eye inside a drawn perso, or the near plane
@@ -608,6 +608,8 @@ static int expect(int32_t id) {
     if (!strcmp(key, "b")) v = ai->normal.behaviour;
     else if (!strcmp(key, "r")) v = ai->reflex.behaviour;
     else if (!strcmp(key, "st")) v = ai->state;
+    else if (!strcmp(key, "frame")) v = ai->state_frame;
+    else if (!strcmp(key, "drawn") && id >= 0) v = tc_cast_drawn(actor(id));
     else if (!strcmp(key, "hp")) v = (float)ai->hit_points;
     else if (!strcmp(key, "active")) v = ai->active && !ai->frozen && !ai->dead;
     else if (!strcmp(key, "x")) v = at.x;

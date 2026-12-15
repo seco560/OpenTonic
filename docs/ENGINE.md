@@ -378,6 +378,11 @@ guards' patrols, Suzy, the mummies, the haricot).
   2026-12-10 it started grounded and never fell, so cock01's skaters, which are placed 0.84 above the ice, hung there out
   of reach of their waypoints and stood still. `drift_step` (no collision at all) stays the stand-in for a walker's state
   without a body. Suzy and the skating fridge guards (cock01) are type 12.
+  SetPositionFrom (PROC 27, AI_00488010) keeps its contact report (FUN_004a7a2b / FUN_004a82ac set the position and its
+  snapshots only), so a grounded one glides on at its height (carota's red carrots, put back into their pen: 2026-12-15).
+- **Never posed, not drawn** (2026-12-15, read): GAM_00428070 with mechanics and animation both off runs only the AI and
+  GAM_00417810 -> GAM_PlayAnim_00415500, which skips GAM_00416ee0 (the channels' world matrices): a perso whose first
+  script line is SetActivity(0, 0, ..) was never posed and shows nothing until it is turned back on. tc_cast_drawn.
 - Measured (a scratch probe: Ed put 4 away from each walker, 4 s): north's guard walks 9, sud0's boxing mushrooms 4-11,
   pyramide's dentures chase (53 in 4 s), cock01's skaters skate 30-54, Totalski's stalactite traps fall and shatter.
   Not yet seen in the app.

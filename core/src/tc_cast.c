@@ -827,7 +827,7 @@ static void root_to_proposal(tc_ai_perso *p) {
 
 /* AI_00488010 SetPositionFrom on an actor (its own PROC 27, or another's PROC 27 / 8: tc_ai_perso.place_requested): one
  * with dynamics (AI_00492010 / AI_00491f80 return without: carota's spring on its platform stays there, whatever place
- * IVP_plate_forme1 gives it) is put there, off its carrier
+ * IVP_plate_forme1 gives it) is put there, off its carrier, its contacts kept
  * (GAM_00428ea0), its sector looked up again (the exe's two calls put it 0.5 higher, then at the place: DAT_004d2cc0 =
  * -0.5, DAT_004d2cc8 = 0.5). The activation (GAM_Objinit_004199f0) is the interpreter's. */
 static void place_actor(tc_cast *c, tc_cast_actor *a, tc_vec3 at, const tc_sectors *s) {
@@ -841,8 +841,16 @@ static void place_actor(tc_cast *c, tc_cast_actor *a, tc_vec3 at, const tc_secto
         a->body->placed++;
     }
     a->dyn->velocity = tc_v3(0, 0, 0);
-    tc_mec_walk_reset(&a->dyn->walk);
-    a->dyn->walk.carrier = -1;
+    { /* the exe's placement (FUN_004a7a2b, FUN_004a82ac) sets the position and its snapshots but leaves the contact report
+       * alone: a grounded type 12 glides on at its height. Cleared until 2026-12-15, carota's red carrots
+       * (JET_DieuKRot*), which PROC 27 puts back inside their pen, fell through the floor for good there */
+        tc_mec_walk w = a->dyn->walk;
+        tc_mec_walk_reset(&a->dyn->walk);
+        a->dyn->walk.report = w.report;
+        a->dyn->walk.report_prev = w.report_prev;
+        a->dyn->walk.ground_normal = w.ground_normal;
+        a->dyn->walk.ground_grip = w.ground_grip;
+    }
     if (s && a->sector.sector != TC_SECTOR_NONE) tc_sector_place(&a->sector, s, at);
     c->placed++;
 }
@@ -908,6 +916,7 @@ static void step_actor(tc_cast *c, tc_cast_actor *a, float dt, const tc_sectors 
         moves = p->run_mechanics && !p->frozen && (a->entry->flags2 & TC_CAST2_DYNAMICS) != 0; /* GAM_MecFrame_0042b2b0 */
         if (moves && p->model->state_count) root_to_proposal(p);
         tc_ai_step_parts(p, dt, think, animate);
+        if (p->run_mechanics || p->run_animation) a->posed = true; /* after its AI, as the exe poses it */
         if (p->launch_channel >= 0) launch(c, a, (uint32_t)p->launch_channel); /* its animation's launch event */
         /* saved: here (it took itself out, or the removal guard kept it: a save point's radius may exceed TC_CAST_NEAR) */
         if (was_active && (!p->active || p->frozen) && (a->entry->flags & TC_CAST_SAVE_POINT) && c->main) {
@@ -1322,6 +1331,10 @@ const tc_cine_camera *tc_cast_shown_camera(const tc_cast *c) {
 const tc_cast_actor *tc_cast_actor_of(const tc_cast *c, uint32_t prso) {
     if (!c || !c->by_prso || prso >= c->level->perso_count || c->by_prso[prso] < 0) return NULL;
     return &c->actors[c->by_prso[prso]];
+}
+
+bool tc_cast_drawn(const tc_cast_actor *a) {
+    return a && a->ai && (a->posed || a->ai->run_mechanics || a->ai->run_animation);
 }
 
 bool tc_cast_pose(const tc_cast *c, const tc_cast_actor *a, float t, tc_mat34 *world, const tc_cast_anim **anim,

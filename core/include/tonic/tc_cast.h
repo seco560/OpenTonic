@@ -76,6 +76,10 @@ typedef struct tc_cast_actor {
     int32_t generated;           /* its generated object waiting for the launch (the perso's +0x30 link, META 11): an
                                     actor index, -1 none */
     tc_vec3 rot_prev;
+    bool posed;                  /* its channels have been posed once: a step ended with its mechanics or animation on. The
+                                    exe poses them (GAM_PlayAnim_00415500 -> GAM_00416ee0) only then; a perso whose first
+                                    script turns both off (SetActivity(0, 0, ..): carota's carrots, buried until they come
+                                    out) was never posed, so not drawn (tc_cast_drawn) */
     bool talking;                /* TC_CAST_TALK: the main actor spoke to it: its scripts run */
     /* Its physics as the shared mechanics see it (tc_mec_perso: the card types Ed's code brought, 1 2 5 8 11), made at
      * their first step; position, heading and velocity are the AI's and dyn's, copied in and out round the step. The main
@@ -250,6 +254,8 @@ const tc_mat34 *tc_cast_sector_matrix(const tc_cast *c, uint16_t sector);
 const tc_cast_actor *tc_cast_actor_of(const tc_cast *c, uint32_t prso);
 /* How to draw an actor, t (0..1) into the time since the last tick: its world matrix and its state animation with the
  * sample. false: not drawn (inactive, or no animation). */
+/* Whether the actor is drawn at all: not while it has never been posed and its mechanics and animation are both off. */
+bool tc_cast_drawn(const tc_cast_actor *a);
 bool tc_cast_pose(const tc_cast *c, const tc_cast_actor *a, float t, tc_mat34 *world, const tc_cast_anim **anim,
                   tc_sample *s);
 /* The main actor's animation reached its launch (TC_AI_LAUNCH_EVENT; his blowpipe, channel id 88): the object his META 11
