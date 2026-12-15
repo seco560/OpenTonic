@@ -1349,7 +1349,7 @@ bool tc_cast_pose(const tc_cast *c, const tc_cast_actor *a, float t, tc_mat34 *w
     *anim = an;
     /* The placement turned about Z by the heading's change (local -Y = the front, along (sin h, -cos h)), where its
      * mechanics put it (between the last two ticks); tilted ones (type 7 under a rider, type 9 rolling) by their whole turn
-     * relative to the placement's heading. */
+     * relative to the placement's heading; a type 7 that has turned by its turn alone (tc_mec_dyn.rot_set). */
     *world = a->entry->world;
     {
         tc_vec3 rot = a->dyn->tilted ? a->dyn->rot : tc_v3(0, 0, p->heading), r0 = a->rot_prev, pos, col;
@@ -1359,8 +1359,11 @@ bool tc_cast_pose(const tc_cast *c, const tc_cast_actor *a, float t, tc_mat34 *w
         pos = tc_v3_add(a->position_prev, tc_v3_scale(tc_v3_sub(p->position, a->position_prev), t));
         for (k = 0; k < 3; k++) { /* the matrix's columns: its axes */
             col = tc_v3(a->entry->world.m[k], a->entry->world.m[4 + k], a->entry->world.m[8 + k]);
-            col = rot.x == 0 && rot.y == 0 ? tc_v3_rotate(tc_v3(0, 0, rot.z - a->heading0), col)
-                                           : tc_v3_rotate(rot, tc_v3_rotate(back, col));
+            if (a->dyn->rot_set) /* the turn alone, the placement's axes gone (as the exe's type 7); its scale kept */
+                col = tc_v3_scale(tc_v3_rotate(rot, tc_v3(k == 0, k == 1, k == 2)), tc_v3_length(col));
+            else
+                col = rot.x == 0 && rot.y == 0 ? tc_v3_rotate(tc_v3(0, 0, rot.z - a->heading0), col)
+                                               : tc_v3_rotate(rot, tc_v3_rotate(back, col));
             world->m[k] = col.x, world->m[4 + k] = col.y, world->m[8 + k] = col.z;
         }
         world->m[3] = pos.x;

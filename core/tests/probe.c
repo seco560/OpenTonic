@@ -37,7 +37,8 @@
  *              setdsg P K V       dsgvar K = V (float)         force P B          its normal behaviour made B
  *   check      expect P KEY LOW HIGH WHAT   P's KEY is within LOW .. HIGH, or the run fails (exit 1) though it goes on;
  *                                 WHAT names it (one word). KEY: b r st (behaviour, reflex, state) hp active x y z,
- *                                 dsgK, or d (how far from Ed along the ground)
+ *                                 dsgK, d (how far from Ed along the ground) or upz (its drawn z axis's height: 1
+ *                                 upright, 0 on its side)
  * Audits while a recording replays (-r), by environment: PROBE_CLIP=1 (the eye inside a drawn perso, or the near plane
  * in one; PROBE_CLIP_ALL=1 counts see-through ones too), PROBE_CAMCUT=1 (the eye pulled in at once, what lies between).
  * Any run: PROBE_SOUNDS=1 (the sounds each frame starts, custom gameplay's engine pitch and its prompt); a replay:
@@ -613,7 +614,14 @@ static int expect(int32_t id) {
     else if (!strcmp(key, "y")) v = at.y;
     else if (!strcmp(key, "z")) v = at.z;
     else if (!strcmp(key, "d") && p) v = hypotf(at.x - p->position.x, at.y - p->position.y);
-    else if (!strncmp(key, "dsg", 3)) v = tc_ai_dsgvar_float(ai, (uint32_t)atoi(key + 3));
+    else if (!strcmp(key, "upz") && id >= 0) { /* its drawn z axis's height (1 upright, 0 on its side) */
+        tc_mat34 w;
+        const tc_cast_anim *an;
+        tc_sample sm;
+        const tc_cast_actor *a = actor(id);
+        if (!a || !tc_cast_pose(&S.v.game->cast, a, 1, &w, &an, &sm)) return fail("expect upz: not posed", key);
+        v = w.m[10] / tc_v3_length(tc_v3(w.m[2], w.m[6], w.m[10]));
+    } else if (!strncmp(key, "dsg", 3)) v = tc_ai_dsgvar_float(ai, (uint32_t)atoi(key + 3));
     else return fail("expect has no key", key);
     ok = v >= low && v <= high;
     if (!ok) failed_checks++;

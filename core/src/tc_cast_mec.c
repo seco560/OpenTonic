@@ -220,6 +220,7 @@ static void float_step(tc_cast *c, tc_cast_actor *a, const tc_ai_card *card, con
         mv = tc_v3_add(wanted->v, v);
         mw = tc_v3_add(tc_v3(0, 0, wanted->turn), w);
         if (mv.x == 0 && mv.y == 0 && mv.z == 0 && mw.x == 0 && mw.y == 0 && mw.z == 0 && !d->substeps) break;
+        d->rot_set = true; /* the exe sets the matrix's rotation from the position's angle when it turns or substeps */
         p->position = tc_v3_add(p->position, tc_v3_scale(mv, h));
         d->rot = tc_v3_add(d->rot, tc_v3_scale(mw, h)); /* FUN_004c36e7: the rotations as vectors */
         d->velocity = v;

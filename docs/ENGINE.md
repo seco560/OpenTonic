@@ -267,6 +267,12 @@ ProposalVecD = to, proposal [0] = T. The first frame queues mode **14**, then mo
   The exe also adds the angular velocity itself to the torque before scaling by dt / mass (kept as read).
 - With flag 0x20000 the integrator steps in **0.005 s** substeps. Then a collide-and-move of its own ZDM (flags 4;
   most have none), and the full rotation from its axis-angle.
+- **That rotation replaces the matrix's** (2026-12-15): once it turns (or substeps), `MTH_SetRotation_0047bc80` writes
+  the position's axis-angle (FUN_004a9588) over the SuperObject's rotation, so the placement's own axes are gone.
+  carota's rotor FRB_Pale_airbonus (schedule `TurnBy(30)`) is placed on its edge (local y up) but its dynamics' snapshot
+  angle is -1.559 about z: it spins flat. Port: `tc_mec_dyn.rot_set`, tc_cast_pose draws such a perso by its turn alone;
+  probe key `upz`, scenario carota_rotor. Gap: the port starts its turn from the placement's heading (tc_heading_of,
+  0 for the rotor), not the snapshot's axis-angle (not exported); only the rotor's phase differs.
 
 **Data, measured (2026-11-05, all 12 playable levels with perso collision):** about 300 persos carry collision; the
 card types of their states are mostly 6 (146 states) and 7 (142), then 0 (69), 4, 10, 9. Only about 50 move their

@@ -1,0 +1,5 @@
+# Carota's rotor (FRB_Pale_airbonus, the antidotes' ride) is placed on its edge, its dynamics' rotation flat; the exe's
+# type 7 integrator sets the matrix from its turn once it turns (TurnBy every frame), so it spins flat. Until 2026-12-15
+# the port turned the placement's axes and drew it on its edge.
+carota near FRB_Pale_airbonus 6 run 3
+expect FRB_Pale_airbonus upz 0.99 1.01 spins_flat

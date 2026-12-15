@@ -286,6 +286,9 @@ typedef struct tc_mec_dyn {
     tc_vec3 omega;               /* its angle x axis: angular velocity as a rotation vector (rad/s) */
     tc_vec3 rot;                 /* the position's angle x axis: the orientation as a rotation vector (type 7 tilts) */
     bool tilted;                 /* rot is not a turn about up only: the pose uses it whole */
+    bool rot_set;                /* type 7: its integrator has written rot into the matrix (it turned, or it substeps), so the
+                                    placement's own axes are gone: carota's rotor FRB_Pale_airbonus is placed on its edge,
+                                    its dynamics flat (DNM_IntegrateType7_004acb49, MTH_SetRotation_0047bc80) */
     bool moving;                 /* velocity_snap != 0 (type 6: on its way; MoveLift's end test) */
     float lift_s, lift_elapsed, lift_x, lift_rate; /* type 6: +0x2B0 s, +0x2B4, the lag {x, rate} (+0x2BC, +0x2C8) */
     float unk_70;                /* type 7: < 0 after a move request: the spring's rest is set again */
