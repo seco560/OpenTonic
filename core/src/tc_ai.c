@@ -513,7 +513,8 @@ tc_result tc_ai_model_load_scripts(tc_ai_model *m, const uint8_t *data, size_t s
     r.offset = 0;
     r.error = TC_OK;
     rd_scpt(&r, m);
-    if ((e = chunk_end(&r)) == TC_OK && (!m->node_count || m->nodes[m->node_count - 1].type != TC_AI_END ||
+    /* no nodes at all: behaviours that do nothing (the SE's crates and fans: other persos' scripts and the dynamics do) */
+    if ((e = chunk_end(&r)) == TC_OK && ((m->node_count && m->nodes[m->node_count - 1].type != TC_AI_END) ||
                                          !(m->normal_count + m->reflex_count)))  /* reflexes only: the SE's icons */
         e = TC_ERR_TRUNCATED;
     if (e != TC_OK) tc_ai_model_free(m);
@@ -1272,6 +1273,35 @@ void tc_ai_speech_end(tc_ai_globals *g) {
     if (g->speaker) g->speaker->speaking = 0;
     g->speaker = NULL;
     g->speech = 0;
+    g->speech_awaited = false;
+}
+
+/* Where `object` is in the swaps, or a new place for it (itself, unswapped); TC_AI_MAX_SWAPPED: no room. */
+static uint32_t swapped_place(tc_ai_perso *p, uint16_t object) {
+    uint32_t k;
+    for (k = 0; k < p->swapped_count; k++)
+        if (p->swapped[k][0] == object) return k;
+    if (k < TC_AI_MAX_SWAPPED) {
+        p->swapped[k][0] = p->swapped[k][1] = object;
+        p->swapped_count++;
+    }
+    return k;
+}
+
+static void swap_objects(tc_ai_perso *p, uint16_t one, uint16_t other) {
+    uint32_t a = swapped_place(p, one), b = swapped_place(p, other);
+    uint16_t was;
+    if (a == TC_AI_MAX_SWAPPED || b == TC_AI_MAX_SWAPPED) return;
+    was = p->swapped[a][1];
+    p->swapped[a][1] = p->swapped[b][1];
+    p->swapped[b][1] = was;
+}
+
+uint16_t tc_ai_swapped_object(const tc_ai_perso *p, uint16_t object) {
+    uint32_t k;
+    for (k = 0; k < p->swapped_count; k++)
+        if (p->swapped[k][0] == object) return p->swapped[k][1];
+    return object;
 }
 
 bool tc_ai_mode_requested(const tc_ai_motion *m, int mode) {
@@ -2224,7 +2254,12 @@ static bool proc_on_context(uint32_t c) {
 
 /* A line on show (GAM_004180a0: one at a time); false: none given, or another is on. */
 static bool start_speech(tc_ai_globals *g, tc_ai_perso *p, uint32_t line) {
-    if (line == 0 || p->speaking || g->speech) return false;
+    if (line == 0) return false;
+    if (g->speech_perso_lines) { /* the Special Edition's (MAID3DVR.EXE 0x439b50): the last one gives way */
+        tc_ai_speech_end(g);
+        g->speech_serial++;
+    }
+    if (p->speaking || g->speech) return false;
     g->speech = p->speaking = line;
     g->speaker = p;
     return true;
@@ -2574,6 +2609,7 @@ static uint32_t procedure(run *r, uint32_t i) {
         }
         return 0;
     }
+    case 100: swap_objects(p, (uint16_t)as_int(arg(r, i, 0)), (uint16_t)as_int(arg(r, i, 1))); return 0; /* SwapLinkTableObjects */
     case 109: case 116: case 117: { /* PROC_109Etc_0048a260, PROC_116Etc_0048a410: a sector moved over time (the host's) */
         tc_ai_globals *g = p->globals ? p->globals : &p->own_globals;
         value sec = arg(r, i, 0);
@@ -2592,6 +2628,17 @@ static uint32_t procedure(run *r, uint32_t i) {
             o->kind = c == 116 ? TC_AI_SECTOR_TO : TC_AI_SECTOR_BY;
             o->ms = as_int(arg(r, i, 2));
         }
+        return 0;
+    }
+    case 113: case 114: { /* PROC_109Etc_0048a260: a sector's place kept for the next visit (TC_AI_SECTOR_KEEP) */
+        tc_ai_globals *g = p->globals ? p->globals : &p->own_globals;
+        value sec = arg(r, i, 0);
+        tc_ai_sector_order *o;
+        if (sec.i < 0 || sec.i >= 0xFFFF || g->sector_order_count >= TC_AI_MAX_SECTOR_ORDERS) return 0;
+        o = &g->sector_orders[g->sector_order_count++];
+        memset(o, 0, sizeof *o);
+        o->sector = (uint16_t)sec.i;
+        o->kind = TC_AI_SECTOR_KEEP;
         return 0;
     }
     case 137: case 138: case 141: { /* PROC_137Etc_0048ab00: a water surface's height (tc_ai_surface_order) */
@@ -2762,6 +2809,16 @@ static uint32_t procedure(run *r, uint32_t i) {
         g->vignette_serial++;
         return 0;
     }
+    case 206: /* SetDisplayFixFlag(flags) (GAM_00410e20: the HUD's elements, GAM_0041a720). Port: only all off is taken;
+               * the hint scenes' 0x40 is not: their HUD stays, they are played here (docs/ENGINE.md "Walkable scenes") */
+        globals_of(p)->hud_off = (as_int(arg(r, i, 0)) & 0xFF) == 0;
+        return 0;
+    case 208: { /* StartMenuWithoutPauseGame(menu); the one use is the Special Edition's outro's, 'StartCredits' */
+        uint32_t s = arg_param(r, i, 0);
+        const char *menu = s < p->model->string_count ? p->model->strings[s] : NULL;
+        if (menu && strcmp(menu, "StartCredits") == 0) globals_of(p)->credits_asked = true;
+        return 0;
+    }
     case 0: p->restart_requested = true; return 0; /* GameAction0: the host restarts (tc_ed_ai) */
     case 1: { tc_ai_globals *g = p->globals ? p->globals : &p->own_globals; g->pick_checkpoint = true; return 0; } /* GAM_00423e80 */
     case 103: { /* StartSpeech(dialogue): as META 7 starts it, without the wait (COND 75 asks for its end) */
@@ -2770,7 +2827,15 @@ static uint32_t procedure(run *r, uint32_t i) {
         if (g->speech_host && line != TC_AI_NONE) (void)start_speech(g, p, line);
         return 0;
     }
-    case 104: { tc_ai_globals *g = p->globals ? p->globals : &p->own_globals; g->speech_stop = true; return 0; }
+    case 104: { /* StopSpeech; the Special Edition's (0x439bc0) is the caller's own line, over at once */
+        tc_ai_globals *g = globals_of(p);
+        if (!g->speech_perso_lines) g->speech_stop = true;
+        else if (g->speaker == p) {
+            tc_ai_speech_end(g);
+            g->speech_serial++;
+        }
+        return 0;
+    }
     case 118: { tc_ai_globals *g = p->globals ? p->globals : &p->own_globals; g->save_serial++; g->pick_checkpoint = true; return 0; } /* SaveGame: the host saves; GAM_00421720 picks the markers first */
     case 15: { /* PROC_12Etc_00488340 case 0xF (list): the list emptied, then the persos among this one's children, down
                 * the hierarchy, to its capacity. The exe's children are the SuperObjects parented to it, which a perso
@@ -3098,8 +3163,10 @@ static uint32_t meta_action(run *r, uint32_t i) {
                * clear. Port: a line waits for the one on show (the exe's would leave that speaker waiting for ever) */
         tc_ai_globals *g = p->globals ? p->globals : &p->own_globals;
         if (!g->speech_host) break;
+        if (g->speech_perso_lines && p->speaking && slot->a > 0) return F_STOP; /* its own line before this one ends first */
         if (start_speech(g, p, (uint32_t)slot->a)) {
             slot->a = 0;
+            g->speech_awaited = true;
             return F_STOP;
         }
         if (p->speaking || slot->a > 0) return F_STOP;

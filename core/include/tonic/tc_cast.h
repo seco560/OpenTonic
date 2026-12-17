@@ -51,6 +51,8 @@ typedef struct tc_cast_moving_sector {
     uint16_t sector;
     tc_mat34 world;
     bool moving, turning;
+    bool kept;                   /* TC_AI_SECTOR_KEEP: its place is one of the level's saved values */
+    bool restored;               /* back from an earlier visit: the collision has yet to be moved there */
     tc_vec3 velocity, target;
     tc_vec3 axis, pivot;
     float angle, angle_target, rate;
@@ -258,6 +260,9 @@ const tc_cast_actor *tc_cast_actor_of(const tc_cast *c, uint32_t prso);
 bool tc_cast_drawn(const tc_cast_actor *a);
 bool tc_cast_pose(const tc_cast *c, const tc_cast_actor *a, float t, tc_mat34 *world, const tc_cast_anim **anim,
                   tc_sample *s);
+/* The object the actor shows on channel ch at the sample: its animation's, but for what its scripts swapped (PROC 100) and
+ * for its mouth while it says a line (tc_mouth). TC_HIDDEN: nothing. */
+uint16_t tc_cast_shown_object(const tc_cast *c, const tc_cast_actor *a, const tc_cast_anim *an, tc_sample s, uint32_t ch);
 /* The main actor's animation reached its launch (TC_AI_LAUNCH_EVENT; his blowpipe, channel id 88): the object his META 11
  * made waits for it, inactive, as any generator's does; it now leaves from `at` (the channel's world matrix: his model
  * matrix, tilted in flight, times the channel's), with its launch vector in the channel's axes. Nothing waiting: no-op. */

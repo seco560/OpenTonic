@@ -246,7 +246,12 @@ def align(fs, fr):
 # they call trace alike): kind -> {SE index: retail index}; confidence 'read'.
 #   PROC: SE 50 Proc_SetHitPointsMax = retail 72 (PROC_72Etc_004897f0 case 0x48 -> FUN_004ced30: std game +0x15), not 71
 #   (PROC_SetCounter66Etc_00489590 case 0x47 -> GAM_00423ac0: +0x14, retail-only). Read 2026-11-05.
-READ_PAIRS = {'PROC': {50: 72}}
+#   SE 111 Proc_AddSurfaceHeight (0x4d3f00 case 0x6F -> SRF_fn_vAddValueToSurfaceHeight) = retail 137 (FUN_0045d960: the
+#   height + a value), not 139 (one argument, a flag); SE 112 Proc_MoveSurfaceHeight (0x422200, a plain call with the
+#   height and the time) = retail 138 (GAM_004296f0), not 141 (which adds the height it has). Read 2026-12-16.
+#   SE 89 Proc_PlayerSaveRotationSector (0x422eb0: the sector's matrices marked 0x30 and 0x200) = retail 114 (0x42a550, the
+#   same), not 115 (GAM_0042a410: the sector back at its origin, retail-only). Read 2026-12-16.
+READ_PAIRS = {'PROC': {50: 72, 89: 114, 111: 137, 112: 138}}
 
 
 def apply_read_pairs(kind, pairs):

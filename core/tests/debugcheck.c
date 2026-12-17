@@ -256,7 +256,7 @@ int main(int argc, char **argv) {
     for (i = 0; i < 600 && !tc_viewer_pending_level(&v); i++) frames(&v, 1);
     pending = tc_viewer_pending_level(&v);
     check(pending && !strcmp(pending->level, "sud0") && pending->has_progress && !pending->place[0] &&
-          pending->powers == (uint16_t)(TC_AI_POWERS_ALL & ~7u) && pending->values[0] == 12,
+          pending->story.powers == (uint16_t)(TC_AI_POWERS_ALL & ~7u) && pending->story.values[0] == 12,
           "reload: a level change into sud0, at Ed's start, with the powers and save values as set");
     if (pending) carry = *pending;
     tc_viewer_free(&v);

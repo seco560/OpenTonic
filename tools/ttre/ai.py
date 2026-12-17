@@ -1566,7 +1566,7 @@ def ways_chunk(d):
 
 def perso_dsg_block(d, perso, ids=None):
     """A perso's dsgvars as the .ttai writes them (u16 count, u16 0, u32 size, count x {u32 offset, u8 type, u8 save
-    (dsg_save_flags; 0 before 2026-11-13), 2 pad}, the buffer padded to 4), and the count. mind +0xC dsgMem {ptr -> ptr def, ptr initial buffer, ptr current buffer}; def
+    (dsg_save_flags; 0 before 2026-11-13, the Special Edition's before 2026-12-16), 2 pad}, the buffer padded to 4), and the count. mind +0xC dsgMem {ptr -> ptr def, ptr initial buffer, ptr current buffer}; def
     {ptr default buffer, ptr infos (16 B {u32 offset, u32 type, ...}), u32 buffer size, u32 count}. A waypoint (type 8)
     holds its number in the level's table (waypoints(): 1-based, 0 none) instead of the snapshot's pointer.
     A perso (type 10) holds its id as the scripts' perso nodes number them (ids: {perso location: id}, default
@@ -1601,7 +1601,7 @@ def perso_dsg_block(d, perso, ids=None):
                     struct.pack_into('<I', buf, off + 8 + 4 * k, ids.get(ptr) or ids.get(so) or 0)
         buf = bytes(buf)
     out = struct.pack('<HHI', len(dsg), 0, len(buf))
-    saves = dsg_save_flags(d, perso) if dsg and not d.se else []
+    saves = dsg_save_flags(d, perso) if dsg else []
     for k, (off, typ) in enumerate(dsg):
         out += struct.pack('<IBB2x', off, typ, saves[k] if k < len(saves) else 0)
     return out + buf + b'\0' * (-len(buf) % 4), len(dsg)

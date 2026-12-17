@@ -1,5 +1,7 @@
 #include "tc_internal.h"
 #include <ctype.h>
+#include <limits.h>
+#include <stdlib.h>
 #include <string.h>
 #include "tonic/tc_cast.h"
 #include "tonic/tc_alloc.h"
@@ -395,6 +397,53 @@ static level_save *place_save(uint32_t level, uint16_t perso, uint16_t var) {
  * (GAM_00423af0: std game +0x20 = 4). */
 #define SAVE_REMOVED 0xFFFFu
 
+/* A kept sector's place (TC_AI_SECTOR_KEEP), saved as a perso's variables are: this number for the perso, and its matrix
+ * in SECTOR_ROWS variables, a row (three floats and one) each. */
+#define SAVE_SECTORS 0xFFFEu
+#define SECTOR_ROWS 4
+
+static const tc_mat34 AT_ORIGIN = {{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}};
+
+/* The sector's record, made (at its origin) if it has none; NULL: the table is full. */
+static tc_cast_moving_sector *moving_sector(tc_cast *c, uint16_t sector) {
+    tc_cast_moving_sector *m;
+    uint32_t i;
+    for (i = 0; i < c->moving_sector_count; i++)
+        if (c->moving_sectors[i].sector == sector) return &c->moving_sectors[i];
+    if (c->moving_sector_count >= TC_CAST_MAX_MOVING_SECTORS) return NULL;
+    m = &c->moving_sectors[c->moving_sector_count++];
+    memset(m, 0, sizeof *m);
+    m->sector = sector;
+    m->world = AT_ORIGIN;
+    return m;
+}
+
+static void save_sectors(uint32_t level, const tc_cast *c) {
+    uint32_t i;
+    uint16_t row;
+    for (i = 0; i < c->moving_sector_count; i++) {
+        const tc_cast_moving_sector *m = &c->moving_sectors[i];
+        for (row = 0; m->kept && row < SECTOR_ROWS; row++) {
+            level_save *s = place_save(level, SAVE_SECTORS, (uint16_t)(m->sector * SECTOR_ROWS + row));
+            if (!s) return;
+            s->size = 3 * sizeof(float);
+            memcpy(s->bytes, &m->world.m[3 * row], s->size);
+        }
+    }
+}
+
+static void load_sectors(tc_cast *c) {
+    uint32_t i, level = level_key(c);
+    for (i = 0; i < g_save_count; i++) {
+        const level_save *s = &g_saves[i];
+        tc_cast_moving_sector *m;
+        if (s->level != level || s->perso != SAVE_SECTORS || s->size != 3 * sizeof(float)) continue;
+        if ((m = moving_sector(c, s->var / SECTOR_ROWS)) == NULL) return;
+        memcpy(&m->world.m[3 * (s->var % SECTOR_ROWS)], s->bytes, s->size);
+        m->kept = m->restored = true;
+    }
+}
+
 static void save_actor(uint32_t level, const tc_cast_actor *a) {
     const tc_ai_dsg_def *d = &a->model.dsg;
     level_save *s;
@@ -437,6 +486,7 @@ bool tc_cast_level_saves_put(const tc_cast_level_value *v) {
 void tc_cast_level_save(const tc_cast *c) {
     uint32_t i, level = level_key(c);
     for (i = 0; i < c->count; i++) save_actor(level, &c->actors[i]);
+    save_sectors(level, c);
 }
 
 /* An actor's start: what an earlier visit left in its level-saved variables. */
@@ -490,7 +540,9 @@ static tc_result init_actor(tc_cast *c, tc_cast_actor *a) {
     p->keep_off_main = !(e->flags & TC_CAST_MAY_FORCE_MAIN);
     p->zones_of = e;
     p->brisk = (e->flags & TC_CAST_TALK) != 0;
-    p->removal_guard = !(e->flags & (TC_CAST_SCENE | TC_CAST_SPAWN | TC_CAST_TALK)); /* a scene's actors, the spawned: wherever Ed is */
+    /* not for a scene's actors and the spawned (wherever Ed is), nor in the Special Edition: no script of its takes anybody
+     * out for a power alone, so its removals and deactivations are its story's whatever the powers (docs/SE.md "Story") */
+    p->removal_guard = !(e->flags & (TC_CAST_SCENE | TC_CAST_SPAWN | TC_CAST_TALK)) && c->level->edition != TC_EDITION_SPECIAL;
     p->run_mechanics = e->mechanics;
     p->run_animation = e->animation;
     p->radius2 = e->radius2;
@@ -714,6 +766,7 @@ tc_result tc_cast_init(tc_cast *c, const tc_level *l, tc_ai_perso *main) {
         n++;
     }
     c->count = n;
+    load_sectors(c); /* the turned rooms an earlier visit left */
     for (i = 0; i < d->ghost_count; i++) { /* after the actors: their ids map past count */
         const struct tc_cast_ghost *g = &d->ghosts[i];
         tc_cast_ghost_perso *gp = &c->ghosts[c->ghost_count];
@@ -952,6 +1005,15 @@ static void step_actor(tc_cast *c, tc_cast_actor *a, float dt, const tc_sectors 
     }
 }
 
+/* tc_obstacle.mass: a Special Edition walker's (its playing state's card, +4; 0x51b342). Retail's exe has no pushing. */
+static float pushable_mass(const tc_cast *c, const tc_cast_actor *a) {
+    const tc_cast_family *f = &c->level->cast.families[a->entry->family];
+    uint16_t k = f->cards && a->ai->state < f->state_count ? f->cards[a->ai->state] : 0xFFFF;
+    const tc_ai_card *card = k != 0xFFFF ? &c->level->cast.cards[k] : NULL;
+    if (c->level->edition != TC_EDITION_SPECIAL || !card || (card->type != 0 && card->type != 4)) return 0;
+    return tc_ai_card_f32(card, 4);
+}
+
 /* Its obstacle (tc_obstacle.h) where it is now: its state animation's current frame at its matrix; not met while it is
  * out or dead (FUN_0043c640) or not drawn. */
 static void pose_obstacle(tc_cast *c, tc_cast_actor *a) {
@@ -967,6 +1029,8 @@ static void pose_obstacle(tc_cast *c, tc_cast_actor *a) {
     ob->live = a->ai->active && !a->ai->dead;
     ob->sector = a->sector.sector;
     ob->zone_mask = tc_obstacle_zone_mask(ob, a->ai->state); /* its ZDR zones of the playing state */
+    ob->mass = pushable_mass(c, a);
+    ob->velocity = a->dyn->velocity;
     tc_obstacle_pose(ob, &w, &an->transforms[(size_t)sm.s0 * an->channel_count], &an->shown[(size_t)sm.s0 * an->channel_count],
                      an->channel_count);
 }
@@ -1090,21 +1154,13 @@ const tc_mat34 *tc_cast_sector_matrix(const tc_cast *c, uint16_t sector) {
 static void move_sectors(tc_cast *c, float dt) {
     tc_ai_globals *g = &c->globals;
     float ms = dt * 1000;
-    uint32_t i, k;
+    uint32_t i;
     for (i = 0; i < g->sector_order_count; i++) {
         const tc_ai_sector_order *o = &g->sector_orders[i];
-        tc_cast_moving_sector *m = NULL;
-        for (k = 0; k < c->moving_sector_count; k++)
-            if (c->moving_sectors[k].sector == o->sector) m = &c->moving_sectors[k];
-        if (!m) { /* GAM_0042a000 / GAM_00429ef0: a new record, while there is room */
-            static const tc_mat34 identity = {{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}};
-            if (c->moving_sector_count >= TC_CAST_MAX_MOVING_SECTORS) continue;
-            m = &c->moving_sectors[c->moving_sector_count++];
-            memset(m, 0, sizeof *m);
-            m->sector = o->sector;
-            m->world = identity;
-        }
-        if (o->kind == TC_AI_SECTOR_TURN) { /* GAM_0042a100: the axis and pivot, then GAM_00429e80 */
+        tc_cast_moving_sector *m = moving_sector(c, o->sector); /* GAM_0042a000 / GAM_00429ef0: a new record, while there is room */
+        if (!m) continue;
+        if (o->kind == TC_AI_SECTOR_KEEP) m->kept = true;
+        else if (o->kind == TC_AI_SECTOR_TURN) { /* GAM_0042a100: the axis and pivot, then GAM_00429e80 */
             m->axis = o->a;
             m->pivot = o->b;
             m->angle_target = m->angle + o->angle;
@@ -1121,7 +1177,8 @@ static void move_sectors(tc_cast *c, float dt) {
     g->sector_order_count = 0;
     for (i = 0; i < c->moving_sector_count; i++) {
         tc_cast_moving_sector *m = &c->moving_sectors[i];
-        bool changed = false;
+        bool changed = m->restored;
+        m->restored = false;
         if (m->turning) { /* this frame's share of the angle, the last one what is left */
             float left = m->angle_target - m->angle, step = ms * m->rate;
             tc_vec3 a = m->axis;
@@ -1337,6 +1394,34 @@ bool tc_cast_drawn(const tc_cast_actor *a) {
     return a && a->ai && (a->posed || a->ai->run_mechanics || a->ai->run_animation);
 }
 
+/* MAID3DVR.EXE 0x439760: of the speaker's mouth objects the one nearest to the line's phonemes now, the first byte
+ * deciding, the others between equals; `object` when there is nothing to say or it is another channel. */
+static uint16_t mouth_object(const tc_cast *c, const tc_cast_actor *a, const tc_cast_anim *an, uint32_t ch, uint16_t object) {
+    const uint8_t *said = c->globals.speech_phonemes;
+    const tc_speech_data *sp = &c->level->speech;
+    const tc_mouth *m = NULL;
+    const tc_cast_family *f = &c->level->cast.families[a->entry->family];
+    size_t anim = (size_t)(an - f->anims);
+    int best = INT_MAX;
+    uint32_t k, b;
+    if (!said || said[0] == TC_PHONEME_NONE || c->globals.speaker != a->ai) return object;
+    for (k = 0; k < sp->mouth_count && !m; k++)
+        if (sp->mouths[k].perso == a->entry->id) m = &sp->mouths[k];
+    if (!m || anim >= m->anim_count || m->channels[anim] != ch) return object;
+    for (k = 0; k < m->object_count; k++) {
+        int far = 0;
+        for (b = 0; b < 3; b++) far = far * 256 + abs((int)m->objects[k].phoneme[b] - (int)said[b]);
+        if (far < best) best = far, object = m->objects[k].object;
+    }
+    return object;
+}
+
+uint16_t tc_cast_shown_object(const tc_cast *c, const tc_cast_actor *a, const tc_cast_anim *an, tc_sample s, uint32_t ch) {
+    uint16_t object = an->shown[(size_t)s.s0 * an->channel_count + ch];
+    if (object == TC_HIDDEN) return object;
+    return tc_ai_swapped_object(a->ai, mouth_object(c, a, an, ch, object));
+}
+
 bool tc_cast_pose(const tc_cast *c, const tc_cast_actor *a, float t, tc_mat34 *world, const tc_cast_anim **anim,
                   tc_sample *s) {
     const tc_ai_perso *p = a->ai;
@@ -1432,13 +1517,14 @@ static void restart_actor(tc_cast *c, tc_cast_actor *a) {
     a->talking = false;
 }
 
-/* GAM_0042a0b0: the sectors the scripts moved, back where the level has them. */
+/* GAM_0042a0b0: the sectors the scripts moved, back where the level has them. Port choice: a kept one (the Special
+ * Edition's) stays as it is, as the level-saved variables of the persos that turned it do: its puzzle is solved. */
 static void restart_sectors(tc_cast *c) {
-    static const tc_mat34 identity = {{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}};
-    uint32_t i;
+    uint32_t i, n = 0;
     for (i = 0; i < c->moving_sector_count; i++)
-        if (c->world) tc_collision_move_sector(c->world, c->moving_sectors[i].sector, &identity);
-    c->moving_sector_count = 0;
+        if (c->moving_sectors[i].kept) c->moving_sectors[n++] = c->moving_sectors[i];
+        else if (c->world) tc_collision_move_sector(c->world, c->moving_sectors[i].sector, &AT_ORIGIN);
+    c->moving_sector_count = n;
     c->globals.sector_order_count = 0;
 }
 

@@ -66,6 +66,18 @@ static void begin(tc_obstacle *ob, const tc_mat34 *world) {
     ob->hi = tc_v3(-INFINITY, -INFINITY, -INFINITY);
 }
 
+/* Axes whose squared lengths differ by this part are scaled each by its own (the exe's inverse is by axis: FUN_0047dd20,
+ * cases 0xB, 0xF): the Special Edition Land's squashed platforms, the pyramid's vases. Until 2026-12-16 the first axis's
+ * scale was taken for all three, and their tops were felt where they are not. */
+#define SQUASHED 0.01f
+
+static float longest_axis(const tc_mat34 *m) {
+    float best = 0;
+    int i;
+    for (i = 0; i < 3; i++) best = fmaxf(best, tc_v3_length(tc_v3(m->m[i], m->m[4 + i], m->m[8 + i])));
+    return best;
+}
+
 /* One shown object at m (object axes -> world): its inverse for the tests, its world bound. */
 static void add_part(tc_obstacle *ob, const tc_pcol_object *obj, const tc_mat34 *m, uint16_t channel) {
     tc_obstacle_part *q;
@@ -80,11 +92,16 @@ static void add_part(tc_obstacle *ob, const tc_pcol_object *obj, const tc_mat34 
     if (!(s2 > 1e-20f)) s2 = 1;
     q->scale = sqrtf(s2);
     iv = q->inv.m;
-    for (i = 0; i < 3; i++)
-        for (j = 0; j < 3; j++) iv[4 * i + j] = m->m[4 * j + i] / s2; /* (R s)^-1 = R^T / s for a uniform s */
+    q->squashed = false;
+    for (i = 0; i < 3; i++) {
+        float own = m->m[i] * m->m[i] + m->m[4 + i] * m->m[4 + i] + m->m[8 + i] * m->m[8 + i];
+        if (fabsf(own - s2) > SQUASHED * s2 && own > 1e-20f) q->squashed = true;
+        else own = s2;
+        for (j = 0; j < 3; j++) iv[4 * i + j] = m->m[4 * j + i] / own; /* (R s)^-1 = R^T / s */
+    }
     for (i = 0; i < 3; i++) iv[4 * i + 3] = -(iv[4 * i] * m->m[3] + iv[4 * i + 1] * m->m[7] + iv[4 * i + 2] * m->m[11]);
     q->centre = tc_m34_point(m, obj->centre);
-    q->radius = obj->radius * q->scale;
+    q->radius = obj->radius * (q->squashed ? longest_axis(m) : q->scale);
     ob->lo = tc_v3_min(ob->lo, tc_v3_adds(q->centre, -q->radius));
     ob->hi = tc_v3_max(ob->hi, tc_v3_adds(q->centre, q->radius));
 }

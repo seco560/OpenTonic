@@ -13,6 +13,8 @@ extern "C" {
 
 #define TC_SPEECH_PANEL_W 1152u /* the window at 4:3 is 6 to 1 (90 % by 20 %), 2 font units high */
 #define TC_SPEECH_PANEL_H 192u
+#define TC_SPEECH_ROLL_W 768u   /* the credits' panel, most of the 4:3 frame */
+#define TC_SPEECH_ROLL_H 576u
 #define TC_SPEECH_TEXT_MAX 1024u
 
 typedef struct tc_speech {
@@ -28,7 +30,8 @@ typedef struct tc_speech {
     bool dirty;
     bool prompting;              /* the panel holds tc_speech_render_prompt's picture ... */
     char prompt[128];            /* ... of this text */
-    uint8_t *pixels;             /* TC_SPEECH_PANEL_W x TC_SPEECH_PANEL_H x 4, made on first use */
+    uint8_t *pixels;             /* width x height x 4, made on first use */
+    uint32_t width, height;      /* TC_SPEECH_PANEL_W, _H; the credits' TC_SPEECH_ROLL_W, _H */
 } tc_speech;
 
 void tc_speech_init(tc_speech *s, const tc_speech_data *data);

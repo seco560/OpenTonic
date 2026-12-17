@@ -954,7 +954,7 @@ the Special Edition exe's exports (tools/exe/se_ai_map.tsv: what ai.load_names s
     for good (forcecheck's `approaches`).
   - FUNC 133-136 (`0x49c220`, the World persos, once each; what they store is read by no retail script): FUNC 133 a save value's low byte, the one World's
     std game +0x34's material index picks (`FUN_0043bc00`: 0xFF none); 136 the sum of save values 7, 9 .. 25.
-  - PROC 206 `Proc_SetDisplayFixFlag` (the hint scenes' speakers, the outro, the game over), PROC 209 (game over,
+  - PROC 206 `Proc_SetDisplayFixFlag` (since 2026-12-16 only flags 0, all off: the outros; the hint scenes' 0x40 is not followed), PROC 209 (game over,
     outro), PROC 115 `Proc_PlayerSaveRotationSector`, PROC 157 `Procedure_Camera_Reset`, FUNC 56 / 70 / 87 (camera: the main camera, its speed, its target point), PROC 165 / 173 / 182 / 184 / 192 / 199
     (the camera is the port's own).
 - Stubs that stay (tc_ai.c's "no-ops for now"): PROC 25 / 26 (the SuperObject's display flag 0x10000, +0x198 /
@@ -1188,8 +1188,8 @@ before both).
   cast may not write Ed's dsgvars unless allowed (cast.py MAY_FORCE_MAIN: `Tornado` added; it writes only dsg33 / 84).
 - **COND 15's other users, woken by the same export (not seen in the app):** marmite's pressure plates (JET_SwSallePoteau:
   a box's origin on the plate) and strobe room (JET_SalleStrobo), pyramide's breaking platforms (MAD_PFTombeCasse: Ed on
-  one, its sound, 700 ms, it falls) and the chameleon columns' camera shot (MAD_GenCamelColo). **Held back** (cast.py
-  ZONES_HELD): sud0's catapult (IVP_la_catapultapette_du_doc): Ed on it 1 s -> it holds him (B15 + R4), sets a fixed
+  one, its sound, 700 ms, it falls) and the chameleon columns' camera shot (MAD_GenCamelColo). **Held back until 2026-12-16** (the
+  SE's works now, docs/SE.md "Story"; retail's sud0 takes it at its next export): sud0's catapult (IVP_la_catapultapette_du_doc): Ed on it 1 s -> it holds him (B15 + R4), sets a fixed
   camera shot, starts Doc's tank and the inventory, then launches him (his B56: a (0, -20, 20) kick, the cover, B59). Its
   forces on Ed are not allowed, so with its zone alone it would do all but the launch: to be looked at as a whole.
 - **LeCanyon's wings.** The fall into the canyon: `J2P_CutTrou1` sets the camera's fixed shot on the hole and takes power
@@ -1512,7 +1512,8 @@ level change. The player's save holds Ed's dsgvars with flag 0x200 only.
   TONIC_SAVES elsewhere), the chunk container (tc_reader.h) with magic TTSV: INFO (name, level, edition, time, lives,
   powers), CARY (the arrival place and camera place, Ed's dsgvars, the progress: lives, powers, the 31 save values; the
   checkpoint; Ed's hit points and their maximum; the camera's field of view, zoom and close-up), LSAV (the whole table
-  of level-saved values: level hash, perso id, dsgvar index, bytes).
+  of level-saved values: level hash, perso id, dsgvar index, bytes), STRY (since 2026-12-16: whose story the progress is,
+  and the other game's; docs/SE.md "Two stories").
 - A save is a `tc_viewer_carry`: loading opens the level as a portal's arrival does, then puts Ed at the checkpoint
   (the carry's new tail: has_checkpoint, checkpoint, hit points; `tc_game_arrive`). A recording keeps the carry but not
   the LSAV table loading installs, so a recording of a loaded game does not replay exact yet (docs/BUGS.md "Flaky

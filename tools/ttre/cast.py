@@ -292,11 +292,11 @@ def family_anims(d, states):
     return keys, out
 
 
-def load_cast_objects(d, perso, anims):
-    """Load every object the family's animations show into perso.objects (level.Perso)."""
+def load_cast_objects(d, perso, anims, others=()):
+    """Load every object the family's animations show, and `others`, into perso.objects (level.Perso)."""
     ol = object_list(d, perso.loc)
     if ol:
-        d.load_objects(perso, ol, {o for a in anims.values() for t in a.objects for o in t if o is not None})
+        d.load_objects(perso, ol, {o for a in anims.values() for t in a.objects for o in t if o is not None} | set(others))
 
 
 def _states_block(d, a, keys, anim_index, sound_at):
@@ -346,7 +346,7 @@ def _sound_resolver(d):
     from . import se_sound, sfx
     if d.se:
         at = se_sound.level_ids(d)
-        return lambda loc, held: at(sfx.mem_address(loc), held)
+        return lambda loc, held: at(sfx.mem_address(loc))
     table = sfx.level_snd(d.lv.name)
     return lambda loc, held: sfx.sound_at(table, loc, held)
 
@@ -493,18 +493,13 @@ def named_zones(cast):
 
 
 ALL_ZONES = 0  # in named_zones' sets: COND 15 names the perso, so every ZDD zone of it counts
-# Port choice: these models' COND 15 zones are not exported yet (their test stays false, as before 2026-11-14). sud0's
-# catapult (doc_tapet): Ed on it 1 s -> it holds him, sets a fixed camera shot, starts Doc's tank and the inventory, then
-# launches him (his B56: a (0, -20, 20) kick, the cover, B59). Never run or checked in the port; with its zone alone it
-# would do the camera and the others and never launch him (its forces on him are not allowed): to look at as a whole.
-ZONES_HELD = {'IVP_la_catapultapette_du_doc'}
 
 
-def zones(d, loc, a, named=(), all_zones=True):
-    """The ZDD zones its scripts test with COND_13(Me, k, ...) or PROC_80(list, k) (1-based k), every one when they test COND 15(Me, ..)
-    (Cond_CollidePersoAllZDDWithPersoAllZDD, GAM_AnyZoneHolds_004202c0: any of its zones; the tornados' push, marmite's
-    pressure plates, pyramide's breaking platforms; not with all_zones False: ZONES_HELD), and those the cast names it by (named: named_zones()[loc]): [(k,
-    primitives)] (ai.zdd_zone: spheres and boxes in the perso's axes; triangle zones are left out)."""
+def zones(d, loc, a, named=()):
+    """The ZDD zones its scripts test with COND_13(Me, k, ...) or PROC_80(list, k) (1-based k), every one when they test
+    COND 15(Me, ..) (Cond_CollidePersoAllZDDWithPersoAllZDD, GAM_AnyZoneHolds_004202c0: any of its zones; the tornados'
+    push, marmite's pressure plates, pyramide's breaking platforms, Doc's catapult), and those the cast names it by
+    (named: named_zones()[loc]): [(k, primitives)] (ai.zdd_zone: spheres and boxes in the perso's axes; triangle zones are left out)."""
     ks = set(named)
     for b in a.behaviours:
         for sc in b.scripts + ([b.schedule] if b.schedule else []):
@@ -518,8 +513,7 @@ def zones(d, loc, a, named=(), all_zones=True):
                     ks.add(c[1].param)
     if ALL_ZONES in ks:
         ks.discard(ALL_ZONES)
-        if all_zones:
-            ks.update(k for k in range(1, 9) if ai.zdd_zone(d, loc, k - 1))
+        ks.update(k for k in range(1, 9) if ai.zdd_zone(d, loc, k - 1))
     out = []
     for k in sorted(ks):
         prims = ai.zdd_zone(d, loc, k - 1) if k >= 1 else None
@@ -659,7 +653,7 @@ def chunk(d, cast, prso_index, family_cache, donor_head=None, retail_ed=None):
         if loc in spawn_locs:
             flags |= SPAWN
         flags |= TABLES
-        zs = zones(d, loc, a, zones_named.get(loc, ()), names[1] not in ZONES_HELD)
+        zs = zones(d, loc, a, zones_named.get(loc, ()))
         zone_block = struct.pack('<HH', len(zs), 0)
         if zs:
             zone_block += struct.pack('<12f', *ai.mat_inverse(world))

@@ -62,6 +62,7 @@ tc_game *tc_game_create(const tc_game_desc *desc) {
         g->has_cast = r == TC_OK;
         if (r != TC_OK) g->ai_result = r;
         g->cast.globals.speech_host = l->speech.dialogue_count != 0; /* tc_game_update_speech */
+        g->cast.globals.speech_perso_lines = l->speech.perso_lines;
         if (l->speech.has_arrival) { /* a hint scene: where its own Ed would stand, turned to its speaker */
             uint32_t i;
             float h = g->main.player.heading;

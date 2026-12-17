@@ -680,6 +680,13 @@ static void save_checks(const char *dir) {
     ca->globals.checkpoint_heading = 1.25f;
     ((tc_ed_ai *)tc_viewer_driver(&a))->ai.hit_points = 2;
     ((tc_ed_ai *)tc_viewer_driver(&a))->ai.hit_points_max = 6;
+    { /* the Special Edition's story as Ed left it (tc_game_story): a save keeps both */
+        tc_game_story *o = &a.game->other_story;
+        o->edition = TC_EDITION_SPECIAL + 1;
+        o->real_story = 1;
+        o->powers = 0x018F;
+        o->values[6] = 5;
+    }
     saved = tc_save_make(&a, "ED 2", 1763164800ull, &saved_size);
     table = tc_cast_level_saves_count();
     check(saved != NULL && saved_size > 64, "a save is made");
@@ -694,6 +701,9 @@ static void save_checks(const char *dir) {
           "read back: the level-saved table is put back whole");
     check(!strcmp(game.carry.level, "sud0") && game.carry.has_progress && game.carry.has_checkpoint && game.carry.dsg_size > 0,
           "its carry: the level, the progress, the checkpoint, Ed's variables");
+    check(game.carry.story.edition == TC_EDITION_RETAIL + 1 && game.carry.other.edition == TC_EDITION_SPECIAL + 1 &&
+              game.carry.other.real_story && game.carry.other.powers == 0x018F && game.carry.other.values[6] == 5,
+          "whose story each is, and the Special Edition's beside it");
     if (!make(&b, &game.carry) || !(cb = tc_viewer_cast(&b))) {
         check(0, "a viewer from the save");
         free(saved);

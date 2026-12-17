@@ -1,0 +1,6 @@
+# Glacier Cocktail's fridge, turned by its lever (the lever's dsgvar set here), is still turned after a visit to sud0.
+cock01 power 7  run 1  expect ed sector20 0 0 as_made
+setdsg JEZ_BatonCock01 1 1  run 6  expect ed sector20 39.9 40.1 turned
+portal 1  run 20  portal 2  run 20
+expect JEZ_GenFrig active 1 1 back_on_the_glacier
+expect ed sector20 39.9 40.1 still_turned

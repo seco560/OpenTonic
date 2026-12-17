@@ -346,9 +346,12 @@ typedef struct tc_ai_light_call { int32_t set, duration_ms; bool absolute; } tc_
 #define TC_AI_POWERS_ALL 0xFFFFu
 /* A script's order to move a sector (GAM_0042a350 / 0042a270 / 0042a100), for the host's table of moving sectors (tc_cast):
  * PROC 116 Proc_TranslateSector(sector, to, ms), 117 Proc_TranslateLocalSector(sector, by, ms), 109 Proc_RotateSector(sector,
- * axis, pivot, degrees, ms). sector: its index in the level's sectors (.ttlv SECT; the script's type 27 node). */
-#define TC_AI_MAX_SECTOR_ORDERS 8
-enum { TC_AI_SECTOR_TO, TC_AI_SECTOR_BY, TC_AI_SECTOR_TURN };
+ * axis, pivot, degrees, ms). KEEP: PROC 113 Proc_LevelSaveRotationSector(sector) and 114 Proc_PlayerSaveRotationSector,
+ * which put the sector's matrices on the lists a level's way out (flag 0x800) and a saved game (0x30, 0x200) write and the
+ * next visit reads back (0x42a480, 0x42a550): only the Special Edition's scripts use them. sector: its index in the
+ * level's sectors (.ttlv SECT; the script's type 27 node). */
+#define TC_AI_MAX_SECTOR_ORDERS 16
+enum { TC_AI_SECTOR_TO, TC_AI_SECTOR_BY, TC_AI_SECTOR_TURN, TC_AI_SECTOR_KEEP };
 typedef struct tc_ai_sector_order { uint16_t sector; uint8_t kind; tc_vec3 a, b; float angle; int32_t ms; } tc_ai_sector_order;
 /* A script's order to move a water surface's height (the exe's SrfMove table, GAM_SrfMove_004294a0 / GAM_00429610, stepped
  * each frame by GAM_00429520): PROC 137 adds `value` at once (FUN_0045d960), 138 moves it to `value` over ms
@@ -383,7 +386,7 @@ typedef struct tc_ai_globals {
      * passes), as the port has run so far; the save data's start value is not read. Not in the recordings' hash yet. */
     uint16_t powers;
     /* Port (the user, 2026-11-21): the game's own story, not the port's stand-ins for it. Set by a new game (NEW GAME,
-     * and the saved games and levels that follow from one: tc_game_carry.real_story). Then nothing is kept as a frozen
+     * and the saved games and levels that follow from one: tc_game_story.real_story). Then nothing is kept as a frozen
      * prop: the removal guard is off (tc_ai_perso.removal_guard) and a story-checked removal the export froze
      * (TC_AI_PROC_FREEZE) is the RemovePerso it was. Off (a level opened from the level select, every power on): the
      * stand-ins stay, as the scripts would otherwise read every power as the end of the game. */
@@ -441,6 +444,7 @@ typedef struct tc_ai_globals {
     char vignette[64];
     uint32_t vignette_ms;
     uint32_t vignette_serial;
+    bool credits_asked;          /* PROC 208 opened the menu 'StartCredits' (docs/SE.md "Credits"): the host rolls them */
     /* The camera perso's particle source (InPersoContext(camera, PROC 212 / 213 / 214): Totalski's snow, Land's rain),
      * as tc_ai_perso.particle_source; the camera is no perso of the cast. */
     int32_t camera_particle_source;
@@ -453,9 +457,16 @@ typedef struct tc_ai_globals {
     struct tc_ai_perso *speaker;
     bool speech_host;
     bool speech_stop;            /* PROC 104 Proc_StopSpeech (GAM_00418790): the host ends the line */
+    /* The Special Edition's lines (host-fed: tc_speech_data.perso_lines; docs/SE.md "Speech"): a start takes the place of
+     * the speaker's last one, and a stop ends it at once. Port: one voice at a time, so another perso's too. */
+    bool speech_perso_lines;
+    uint32_t speech_serial;      /* counts their starts and stops */
+    bool speech_awaited;         /* the line is a META 7's: its speaker's script waits for its end */
+    const uint8_t *speech_phonemes; /* host-fed: the line's three phoneme bytes now, NULL none (tc_cast_shown_object) */
     /* The HUD (docs/ENGINE.md "The HUD"): the text slots, and the note the exe shows when one of Doc's six objects
      * (save values 1-6) changes (0x41c010): which, and a count of the notes. */
     tc_ai_hud_slot hud[TC_AI_HUD_SLOTS];
+    bool hud_off;                /* PROC 206 with no flag: none of the standard HUD (the two games' outros) */
     uint8_t hud_doc;
     uint32_t hud_doc_serial;
     /* The level's inventory objects by perso id (host-fed: tc_level.cast.inv), NULL none. */
@@ -466,6 +477,7 @@ typedef struct tc_ai_globals {
 /* A new game's progress (GAM_00419290): no powers; save value 0 (the bees) 0, 1-6 (Doc's six objects) -1, the rest 0. */
 void tc_ai_globals_new_game(tc_ai_globals *g);
 
+#define TC_AI_MAX_SWAPPED 16 /* objects a perso's scripts may have swapped (the SE's barge Doc: 6) */
 #define TC_AI_MAX_WAYS 8 /* ways per perso (the 21 retail levels: 3 at most) */
 /* A perso list dsgvar (type 11: byte 0 its count, byte 1 its capacity, then the persos; CollectNearby fills one): the
  * port keeps the persos here, by dsgvar, and writes the count into byte 0. Lists per perso: Ed has the most, 6 (his R0's
@@ -565,6 +577,9 @@ struct tc_ai_perso {
     bool particle_on;
     uint32_t particle_serial;
     uint64_t hidden_channels;    /* PROC_120 / PROC_121, bit = channel */
+    /* PROC 100 Proc_SwapLinkTableObjects(a, b): two entries of its object list trade places. Object [k][0] shows as [k][1] */
+    uint16_t swapped[TC_AI_MAX_SWAPPED][2];
+    uint8_t swapped_count;
     float float13, float14;      /* FIELD 13 / 14 */
     int32_t change_level;        /* ChangeLevel's string index, -1 none */
     int32_t change_place;        /* PROC 29 ChangeMapAtPosition's arrival place and camera place (string indexes: level */
@@ -685,6 +700,8 @@ void tc_ai_force_behaviour(tc_ai_perso *p, uint16_t behaviour);
 /* The same for the reflex (PROC_238); reflex = index among the reflexes. */
 /* The line is over (GAM_004182c0): its speaker's meta-action goes on. */
 void tc_ai_speech_end(tc_ai_globals *g);
+/* The object of its list that stands in `object`'s place now (PROC 100). */
+uint16_t tc_ai_swapped_object(const tc_ai_perso *p, uint16_t object);
 /* Whether the AI asked for this mechanics mode this frame (its request queue, FUN_0047a370). */
 bool tc_ai_mode_requested(const tc_ai_motion *m, int mode);
 /* GAM_00437260: this perso into a state, as the scripts' ChangeState: false when it may not. */

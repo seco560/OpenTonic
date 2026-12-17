@@ -417,9 +417,9 @@ static void portal(const char *folder) {
     carry = *pending;
     { /* the game's progress goes with him (tc_viewer_carry.has_progress) */
         const tc_cast *cast = tc_viewer_cast(&v);
-        check(cast && carry.has_progress && carry.powers == cast->globals.powers && carry.lives == cast->globals.lives &&
-              !memcmp(carry.values, cast->globals.values, sizeof carry.values), "the level change carries the powers, lives and save values");
-        printf("  carried: powers %#x, lives %u, save value 0 = %d\n", (unsigned)carry.powers, (unsigned)carry.lives, (int)carry.values[0]);
+        check(cast && carry.has_progress && carry.story.powers == cast->globals.powers && carry.lives == cast->globals.lives &&
+              !memcmp(carry.story.values, cast->globals.values, sizeof carry.story.values), "the level change carries the powers, lives and save values");
+        printf("  carried: powers %#x, lives %u, save value 0 = %d\n", (unsigned)carry.story.powers, (unsigned)carry.lives, (int)carry.story.values[0]);
     }
     if (!load(&b, folder, carry.level)) {
         check(0, "the level the portal asks for loads");
@@ -437,9 +437,9 @@ static void portal(const char *folder) {
         tc_viewer_desc pd = d;
         tc_viewer_carry changed = carry;
         const tc_cast *cast;
-        changed.powers = 0x0087;
+        changed.story.powers = 0x0087;
         changed.lives = 3;
-        changed.values[0] = 5;
+        changed.story.values[0] = 5;
         pd.carry = &changed;
         pd.recorder = NULL;
         tc_viewer_init(&probe, &pd);

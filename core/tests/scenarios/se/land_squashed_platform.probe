@@ -1,0 +1,3 @@
+# A platform whose object is drawn squashed (2, 2, 1.5): his feet, not his belly, are on its top, so he walks off it.
+Land power 7  run 4  at POC_TournePfNord3 0.5 0.5 3  run 1.5  expect ed x -49 -48 on_it
+     hold forward  run .5  release forward  expect ed x -60 -51 he_walked

@@ -23,8 +23,9 @@ typedef struct tc_obstacle_part {
                                     channel, as the exe's (SPO_SetParent to the channel SuperObject): the object a
                                     channel shows may change with the state (carota's guided platform: 0 / 2) */
     tc_mat34 m;                  /* object axes -> world, now */
-    tc_mat34 inv;                /* world -> object axes (the rigid part's inverse, divided by the scale) */
-    float scale;                 /* uniform (the length of m's first column), as FUN_00464240 takes one */
+    tc_mat34 inv;                /* world -> object axes (each axis by its own scale) */
+    float scale;                 /* the length of m's first column, as FUN_00464240 takes one */
+    bool squashed;               /* its axes' scales differ: inv is by axis, scale the first's */
     tc_vec3 centre;              /* world bounding sphere */
     float radius;
 } tc_obstacle_part;
@@ -41,6 +42,12 @@ typedef struct tc_obstacle {
     tc_mat34 world;              /* the perso's matrix, as last posed */
     uint32_t zone_mask;          /* its ZDR zones active now (bit k: zone k; TC_PCOL_ZONE objects), posed at `world`:
                                     the playing state's (tc_obstacle_zone_mask), set by the poser before posing */
+    /* The Special Edition's pushing (its exe 0x5205e7, 0x52031f): a walker that runs into another trades momentum with
+     * it. mass: the other's, the poser's to set (0: it stands as a wall does, as every perso in Retail, whose exe has no
+     * such rule); velocity: its own; pushed / push: the velocity a mover gave it, its next step's (docs/SE.md "Pushing"). */
+    float mass;
+    tc_vec3 velocity, push;
+    bool pushed;
 } tc_obstacle;
 
 typedef struct tc_obstacles {

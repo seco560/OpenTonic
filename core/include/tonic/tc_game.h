@@ -49,6 +49,17 @@ typedef enum tc_view_action {
  * step-out). */
 #define TC_GAME_CARRY_DSG 4096
 #define TC_GAME_CARRY_FIX_DSG 1024
+/* One game's story as it stands beyond any one level (tc_ai_globals; the exe's save block): the powers and the save
+ * values. Retail and the Special Edition each have their own, kept side by side (docs/SE.md "Two stories"): they count
+ * Doc's six objects in the same places, and his SE double would take retail's for his own. */
+typedef struct tc_game_story {
+    uint8_t edition;          /* whose: tc_level.edition + 1; 0: not begun (with real_story: begun by the next level) */
+    uint8_t real_story;       /* the game's own story (tc_ai_globals.real_story): a new game's, and so its saved games' and
+                                 the levels its portals lead to. 0: the port's stand-ins (a level opened from the picker) */
+    uint16_t powers;
+    int16_t values[31];
+} tc_game_story;
+
 typedef struct tc_game_carry {
     char level[64];           /* the level to load, lowercase (match the .ttlv case-insensitively) */
     char place[64];           /* PROC_29: Ed arrives at the level perso of this instance name; "" = his start */
@@ -59,12 +70,11 @@ typedef struct tc_game_carry {
     float orbit_distance;     /* the play camera's zoom on arrival (a portal: TC_CAM_PORTAL_DISTANCE); 0 = the default */
     uint8_t closeup;          /* the play camera's close-up (5) kept across the change */
     /* The game's progress (tc_ai_globals: the exe keeps these in its save block, beyond any one level), from a level
-     * with a cast into the next. Kept at the end: a recording files this struct's tail by its size, so one made before
-     * these were here reads as has_progress 0, and its levels start as they did (tc_rec.c read_segment). */
+     * with a cast into the next: Ed's lives, the story being played and the other game's as it was left
+     * (tc_game_carry_progress writes them, tc_game_arrive takes the one the level belongs to). */
     uint8_t has_progress;
     uint8_t lives;
-    uint16_t powers;
-    int16_t values[31];
+    tc_game_story story, other;
     /* A saved game's (tc_save.h; a portal's carry has none): Ed comes back where its last save point left him (and that
      * is the level's checkpoint again), with his life as it was; hit_points_max 0: as the level starts him. */
     uint8_t has_checkpoint;
@@ -72,7 +82,7 @@ typedef struct tc_game_carry {
     int32_t hit_points, hit_points_max; /* since 2026-11-17 a portal's carry has them too: Ed's std game lives in the fix */
     /* The cheat-code reader's dsgvars (a fix perso: tc_cast_fix_dsg role 2; its dsg26 is the thermometers' next reward,
      * HEG_Inventaire), from a level with a cast into the next and into a saved game; fix_dsg_size 0: as the level has
-     * them. Kept at the end (a recording's older carry reads as 0). */
+     * them. */
     uint32_t fix_dsg_size;
     uint8_t fix_dsg[TC_GAME_CARRY_FIX_DSG];
     /* Ed's clock (GetTime, tc_ai_perso.time_ms) as the last level left it; 0: the level's own start. His dsgvars come
@@ -80,11 +90,8 @@ typedef struct tc_game_carry {
      * on a clock that goes on; the exe's engine timer is not restarted by a level change (**inferred**: GetTime reads
      * the engine's running timer). Until 2026-11-20 every level restarted it at 60 s, and a hit just before a portal
      * left his blink (and its invulnerability) on for as long as the last level had run: cavedoc's opening showed him
-     * see-through to XYZ. Kept at the end (a recording's older carry reads as 0). */
+     * see-through to XYZ. */
     uint32_t clock_ms;
-    /* The game's own story (tc_ai_globals.real_story), with the progress: a new game's, and so its saved games' and the
-     * levels its portals lead to. 0: the port's stand-ins (a level opened from the level select). */
-    uint8_t real_story;
 } tc_game_carry;
 
 /* Where the game is between levels and screen transitions (docs/PORTALS.md): playing, covering the screen, covered,
@@ -194,6 +201,7 @@ typedef struct tc_game {
      * that ended it are let go: the scripts' own hold (ForceBehaviour(Ed, ...)) is refused for most characters. */
     tc_speech speech;
     uint32_t speech_event;       /* its dialogue's next event */
+    uint32_t speech_serial;      /* tc_ai_globals.speech_serial as the line on show was started */
     bool speech_held;
     bool talk_press;             /* a fresh Action since the last tick (TC_CAST_TALK) */
     bool talk_held;              /* that Action talked to a speaker: kept from Ed's scripts until it is let go */
@@ -202,6 +210,7 @@ typedef struct tc_game {
     bool scene_leaving;          /* its speaker was left waiting for the scene's Ed: the port covers and goes on */
     int scene_exit;              /* the way out Ed walks now (tc_speech_data.exits), -1 none */
     uint32_t scene_exits_done;   /* bit k: exits[k] started */
+    bool credits_over;           /* the credits have rolled by: the cover, then the level after them */
 
     /* The game's HUD (tc_hud.h): the scripts' text slots and the standard elements, stepped each game tick. */
     tc_hud hud;
@@ -210,6 +219,10 @@ typedef struct tc_game {
     /* What a save of the game needs (tc_save.h): the level's name (tc_game_desc.level_name) and where Ed came in (the
      * carry's place and camera place; "": his start). */
     char level_name[64], arrival_place[64], arrival_camera_place[64];
+    tc_game_story other_story;   /* the other game's, as Ed left it (the cast's globals hold this level's) */
+    /* The fix dsgvars the level arrived with when its cast has no such perso to take them (the SE's levels): handed on. */
+    uint32_t kept_fix_size;
+    uint8_t kept_fix[TC_GAME_CARRY_FIX_DSG];
 } tc_game;
 
 /* NULL when the level cannot be played (no Ed, no collision, no idle clip) or out of memory. Not yet arrived: a carry
@@ -247,6 +260,9 @@ void tc_game_update_portals(tc_game *g, float dt, const tc_game_view *view);
 void tc_game_reload(tc_game *g, const tc_game_view *view);
 /* The next level to load (after the loading screen), NULL none. */
 const tc_game_carry *tc_game_pending_level(const tc_game *g);
+/* The game's progress (lives and both stories) into a carry: as this level's cast holds it, else what the level arrived
+ * with; has_progress 0 without either. */
+void tc_game_carry_progress(const tc_game *g, tc_game_carry *c);
 /* The fix persos' dsgvars (the cheat-code reader's, role 2) into a carry: as this level's cast holds them, else what this
  * level arrived with. */
 void tc_game_carry_fix(const tc_game *g, tc_game_carry *c);

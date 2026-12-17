@@ -163,7 +163,8 @@ set, nothing changes:
   `force perso behaviour`, `setdsg perso k value`, `value k v`. Persos by their id, 0 = Ed (ShotScript.swift). And
   `cam x y z yaw pitch` (degrees): free-fly with the camera there and every sector drawn, so one run can look at many places.
 
-These runs stay out of the way: no Dock icon, the window behind the others, no sound.
+These runs stay out of the way: no Dock icon, the window behind the others, no sound. Since 2026-12-16 the frames go to a
+texture of their own, 1/60 s of game each, as fast as they are drawn: the same every run, and with the screen locked too.
 - `OPENTONIC_SHOT_TURN=rad_per_s`: the camera turned meanwhile.
 - `OPENTONIC_SHOT_PHOTO=seconds`: photo mode on at that time and a photo taken as Space takes one (to ~/Pictures).
 

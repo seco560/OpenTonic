@@ -136,7 +136,7 @@ nothing but the window. `make -C core probecheck` (in the gate) runs every comma
 play a puzzle as a player would and say what must be true with `expect PERSO FIELD MIN MAX LABEL`, which fails the run.
 To shoot: the blowpipe out first (`tap action run 1.5`; without it Shoot is the stick), `firstperson`, `sight PERSO dx dy
 dz`, then `hold shoot frames 3 release shoot`. What a script sets up instead of playing (a crate count, his health kept up)
-is in its first comment. They need the exported levels.
+is in its first comment. They need the exported levels. `tests/scenarios/se/` and `storycheck-se` are the Special Edition's.
 
 Its first big use (2026-11-19, docs/ARCHITECTURE.md stage 2): the same scripts on the build before a change and after,
 the outputs compared line by line.

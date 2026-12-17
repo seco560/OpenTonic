@@ -328,7 +328,7 @@ static bool walk_step(tc_cast *c, tc_cast_actor *a, const tc_ai_card *card, cons
     const float *pr = m->proposal;
     tc_cast_dyn *d = a->dyn;
     tc_collision *w = c->world;
-    tc_vec3 wanted = tc_v3(0, 0, 0), jump = tc_v3(0, 0, 0);
+    tc_vec3 wanted = tc_v3(0, 0, 0), jump = tc_v3(0, 0, 0), push;
     const tc_vec3 *impulse = NULL;
     const uint8_t *solid;
     int32_t self, ignore;
@@ -350,6 +350,11 @@ static bool walk_step(tc_cast *c, tc_cast_actor *a, const tc_ai_card *card, cons
     if (air) tc_mec_walk_air(&d->walk);
     if (m->turning) p->heading += walker_turn(card, m->turn_speed) * dt;
     if (m->velocity_set) d->velocity = m->velocity;
+    if (a->obstacle && a->obstacle->pushed) { /* what ran into it gives it this step's velocity (tc_obstacle.push) */
+        push = a->obstacle->push;
+        impulse = &push;
+        a->obstacle->pushed = false;
+    }
     if (air) {
         for (k = 0; k < m->mode_count; k++) {
             tc_vec3 va = local_to_global(p->heading, tc_v3(pr[1], pr[2], pr[3]));

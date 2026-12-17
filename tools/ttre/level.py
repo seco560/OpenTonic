@@ -559,19 +559,6 @@ def mat_apply(m, v):
             m[8] * x + m[9] * y + m[10] * z + m[11])
 
 
-class _NoSpeech:
-    @staticmethod
-    def at(loc):
-        return 0
-
-    @staticmethod
-    def chunk():
-        return None
-
-
-_NO_SPEECH = _NoSpeech()
-
-
 class LevelData:
     def __init__(self, lv):
         self.lv = lv
@@ -596,11 +583,11 @@ class LevelData:
         self.dynamic = self.read_so(self.dynamic_world, IDENTITY)
 
     def speech(self):
-        """The level's dialogues (speech.py), read once; the Special Edition's are not read."""
+        """The level's dialogues (speech.py), read once."""
         if not hasattr(self, '_speech'):
             from . import speech
-            self._speech = speech.Table(self.lv) if not self.se else None
-        return self._speech or _NO_SPEECH
+            self._speech = (speech.SpecialTable if self.se else speech.Table)(self.lv)
+        return self._speech
 
     def un(self, fmt, loc, off=0):
         return struct.unpack_from('<' + fmt, loc[0].data, loc[1] + off)
@@ -877,6 +864,16 @@ class LevelData:
                 row.append((obj,) + parts)
             frames.append(row)
         return SeAnim(state_speed or speed or 30, nf, frames, hier, root)
+
+    def se_channel(self, ar, number):
+        """Which channel of a Special Edition animation (AnimationReference) has this number (its records' byte +5: what a
+        launch or a line's mouth names), None."""
+        chs = self.lv.ptr(self.lv.ptr(ar)) if ar else None
+        for c in range(self.un('B', ar, 6)[0] if chs else 0):
+            rec = self.lv.ptr(chs, 4 * c)
+            if rec and self.un('B', rec, 5)[0] == number:
+                return c
+        return None
 
     def load_objects(self, p, ol, used):
         """Fill p.objects / p.collides for the object-list entries in `used`."""

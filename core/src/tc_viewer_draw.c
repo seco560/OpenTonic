@@ -610,7 +610,7 @@ static const tc_view_draw *build_draws(tc_viewer *v, uint32_t *count, uint32_t *
             v->draw_alpha = actor->ai->display_flag8 ? 1 : actor->ai->transparency / 255.0f;
             if (v->draw_alpha <= 0) { v->draw_alpha = 1; continue; }
             for (ch = 0; ch < nch; ch++) {
-                uint16_t obj = an->shown[s.s0 * nch + ch];
+                uint16_t obj = tc_cast_shown_object(&v->game->cast, actor, an, s, ch);
                 tc_mat4 m, model;
                 if (obj == TC_HIDDEN || (ch < 64 && (actor->ai->hidden_channels >> ch) & 1u)) continue;
                 m = tc_channel_matrix(an->transforms, an->shown, nch, s, ch);

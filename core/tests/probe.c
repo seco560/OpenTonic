@@ -25,12 +25,14 @@
  *              tap A              held 6 frames, run         pulse A S          6 frames every S seconds (0: off)
  *              stick X Y          the move stick (-1..1, y forward)             free               all of the above off
  *              firstperson        first person on / off (the 0 key)
+ *              walk X Y S         on foot to X Y, camera behind, for at most S seconds
  *              sight P DX DY DZ   first person's look kept on P's place + that  sight off 0 0 0
  *   print      watch W | unwatch W   W: P, ed, game or camera: a line whenever its behaviours, state, hit points ... change
  *              every S            the watched lines every S seconds too (0: changes only)
  *              show W             one line now               info P             its static data (family, states, cards)
  *              list               every cast perso           skipped [P]        primitives the scripts skipped
  *              portals            Ed's PORT portals: where, and the level they lead to
+ *              rooms              the sectors scripts turned or moved, and the water surfaces not at their first height
  *              cars               custom gameplay's cars (tcx.h): where
  *   state      power MASK         the game's powers (0x... ok)                  value K V          save value K
  *              hp P N             hit points                 dsg P K            dsgvar K, as a float
@@ -38,7 +40,8 @@
  *   check      expect P KEY LOW HIGH WHAT   P's KEY is within LOW .. HIGH, or the run fails (exit 1) though it goes on;
  *                                 WHAT names it (one word). KEY: b r st frame (behaviour, reflex, state, its frame) drawn hp active x y z,
  *                                 dsgK, d (how far from Ed along the ground) or upz (its drawn z axis's height: 1
- *                                 upright, 0 on its side)
+ *                                 upright, 0 on its side); of any P: sectorN (the degrees scripts turned it), waterN (how
+ *                                 far surface N is from its first height)
  * Audits while a recording replays (-r), by environment: PROBE_CLIP=1 (the eye inside a drawn perso, or the near plane
  * in one; PROBE_CLIP_ALL=1 counts see-through ones too), PROBE_CAMCUT=1 (the eye pulled in at once, what lies between).
  * Any run: PROBE_SOUNDS=1 (the sounds each frame starts, custom gameplay's engine pitch and its prompt); a replay:
@@ -102,7 +105,8 @@ static bool find_level(const char *folder, const char *level, const char *ext, c
 typedef struct name_row { int32_t id; char family[48], instance[64]; } name_row;
 
 static struct {
-    const char *dir;
+    const char *dir;              /* the command line's */
+    char folder[512];             /* the level's own: dir, or the other edition's beside it */
     char level_name[64];
     tc_level level;
     uint8_t *ai;
@@ -120,6 +124,8 @@ static struct {
     int32_t aim;                  /* perso id Ed keeps turned to, 0 none */
     int32_t sight;                /* perso id first person looks at (+ sight_off), 0 none */
     tc_vec3 sight_off;
+    tc_vec3 walk_to;
+    bool walking;
     /* print */
     int32_t watch[MAX_WATCH];     /* perso id, ED, GAME */
     char seen[MAX_WATCH][160];    /* the watched line's last state, to print on a change */
@@ -137,7 +143,7 @@ static void load_names(void) {
     size_t size;
     char *text, *line;
     S.name_count = 0;
-    if (!find_level(S.dir, S.level_name, "_cast.txt", path, sizeof path) || !(text = (char *)read_file(path, &size))) return;
+    if (!find_level(S.folder, S.level_name, "_cast.txt", path, sizeof path) || !(text = (char *)read_file(path, &size))) return;
     for (line = strtok(text, "\n"); line && S.name_count < MAX_NAMES; line = strtok(NULL, "\n")) {
         name_row r;
         if (sscanf(line, " %d %47s %63s family", &r.id, r.family, r.instance) == 3) S.names[S.name_count++] = r;
@@ -164,6 +170,15 @@ static void unload_level(void) {
     tc_level_free(&S.level);
 }
 
+/* Where a level change leads, as the frontends read it: the level's folder, and its name without the edition an arch of
+ * the custom layer puts before it ("retail:sud0", "se:sud0"; none: the folder Ed is in). */
+static const char *level_folder(const char *level, char *folder, size_t size) {
+    const char *name = strchr(level, ':');
+    bool special = S.level.edition == TC_EDITION_SPECIAL, to_special = name ? !strncmp(level, "se:", 3) : special;
+    snprintf(folder, size, "%s%s", S.folder, special == to_special ? "" : to_special ? "/../se/ttlv" : "/../../ttlv");
+    return name ? name + 1 : level;
+}
+
 static int load_level(const char *folder, const char *name, const tc_viewer_carry *carry, uint32_t seed) {
     char path[640];
     size_t size;
@@ -187,6 +202,7 @@ static int load_level(const char *folder, const char *name, const tc_viewer_carr
     desc.seed = seed;
     if (tc_viewer_init(&S.v, &desc) != TC_OK) { unload_level(); return fail("no viewer for", name); }
     S.live = true;
+    snprintf(S.folder, sizeof S.folder, "%s", folder);
     /* as the frontends: the HUD (its start texts hold Totalski's skier), a 16:9 window */
     snprintf(path, sizeof path, "%s/hud.tthd", folder);
     if ((hud = read_file(path, &size)) != NULL) { tc_viewer_set_hud(&S.v, hud, size); free(hud); }
@@ -428,6 +444,39 @@ static void skipped(int32_t id) {
  * moves-main): where, how wide, and the level each goes to. */
 static const tc_ai_model *ed_model(void) { const tc_ai_perso *e = ed_ai(); return e ? e->model : NULL; }
 
+/* Where the scripts have put the level's sectors and water. */
+static float turned(const tc_cast_moving_sector *m) { /* degrees from where it was made */
+    const float *w = m->world.m;
+    return acosf(fmaxf(-1, fminf(1, (w[0] + w[5] + w[10] - 1) / 2))) * 180 / TC_PI;
+}
+
+/* How far sector k is turned (degrees), 0 when no script turned it. */
+static float sector_turned(uint32_t k) {
+    const tc_cast *c = tc_viewer_cast(&S.v);
+    uint32_t i;
+    for (i = 0; c && i < c->moving_sector_count; i++) if (c->moving_sectors[i].sector == k) return turned(&c->moving_sectors[i]);
+    return 0;
+}
+
+/* How far water surface k is from its first height. */
+static float water_risen(uint32_t k) {
+    const tc_cast *c = tc_viewer_cast(&S.v);
+    return c && c->surface_z0 && k < c->surface_count ? c->globals.surface_z[k] - c->surface_z0[k] : 0;
+}
+
+static void rooms(void) {
+    const tc_cast *c = tc_viewer_cast(&S.v);
+    uint32_t i;
+    for (i = 0; c && i < c->moving_sector_count; i++) {
+        const tc_cast_moving_sector *m = &c->moving_sectors[i];
+        const float *w = m->world.m;
+        printf("  sector %u: turned %.1f degrees, moved (%.2f %.2f %.2f)%s%s\n", m->sector, turned(m), w[3], w[7], w[11],
+               m->turning || m->moving ? ", on its way" : "", m->kept ? ", kept" : "");
+    }
+    for (i = 0; c && c->surface_z0 && i < c->surface_count; i++)
+        if (water_risen(i) != 0) printf("  water %u: at %.2f, %+.2f from its first height\n", i, c->globals.surface_z[i], water_risen(i));
+}
+
 static void portals(void) {
     const tc_ai_model *m = ed_model();
     uint32_t k, o;
@@ -530,6 +579,10 @@ static int frame(void) {
         S.v.camera.yaw = TC_PI - heading_to(from, to);
         S.v.camera.pitch = atan2f(to.z - (from.z + 1.3f), sqrtf(dx * dx + dy * dy));
     }
+    if (S.walking && p) { /* the camera kept behind the way to go, as a player steers */
+        S.v.camera.yaw = TC_PI - heading_to(p->position, S.walk_to);
+        tc_viewer_set_action(&S.v, TC_VA_FORWARD, true);
+    }
     tc_viewer_update(&S.v, FRAME);
     { uint32_t count, opaque; tc_viewer_draws(&S.v, &count, &opaque); }
     S.frame++;
@@ -538,11 +591,11 @@ static int frame(void) {
     if (getenv("PROBE_SOUNDS")) sound_audit();
     if ((pending = tc_viewer_pending_level(&S.v)) != NULL) {
         tc_viewer_carry carry = *pending;
-        char folder[512];
-        snprintf(folder, sizeof folder, "%s", S.dir);
+        char folder[600];
+        const char *name = level_folder(carry.level, folder, sizeof folder);
         printf("%7.2f level change -> %s (place %s)\n", S.time, carry.level, carry.place[0] ? carry.place : "its start");
         unload_level();
-        if (!load_level(folder, carry.level, &carry, S.frame)) return 0;
+        if (!load_level(folder, name, &carry, S.frame)) return 0;
         S.aim = 0;
     }
     return 1;
@@ -551,6 +604,23 @@ static int frame(void) {
 static int run_frames(uint32_t n) {
     uint32_t i;
     for (i = 0; i < n; i++) if (!frame()) return 0;
+    return 1;
+}
+
+/* Ed on foot to x y (his own steps: what is in the way is in the way), for at most that long. */
+static int walk(float x, float y, float seconds) {
+    uint32_t i, n = (uint32_t)lroundf(seconds / FRAME);
+    char level[sizeof S.level_name];
+    memcpy(level, S.level_name, sizeof level);
+    S.walk_to = tc_v3(x, y, 0);
+    S.walking = true;
+    for (i = 0; i < n && !strcmp(S.level_name, level); i++) {
+        const tc_player *p = player();
+        if (!p || hypotf(p->position.x - x, p->position.y - y) < 0.15f) break;
+        if (!frame()) return 0;
+    }
+    S.walking = false;
+    tc_viewer_set_action(&S.v, TC_VA_FORWARD, false);
     return 1;
 }
 
@@ -624,6 +694,8 @@ static int expect(int32_t id) {
         if (!a || !tc_cast_pose(&S.v.game->cast, a, 1, &w, &an, &sm)) return fail("expect upz: not posed", key);
         v = w.m[10] / tc_v3_length(tc_v3(w.m[2], w.m[6], w.m[10]));
     } else if (!strncmp(key, "dsg", 3)) v = tc_ai_dsgvar_float(ai, (uint32_t)atoi(key + 3));
+    else if (!strncmp(key, "sector", 6)) v = sector_turned((uint32_t)atoi(key + 6));
+    else if (!strncmp(key, "water", 5)) v = water_risen((uint32_t)atoi(key + 5));
     else return fail("expect has no key", key);
     ok = v >= low && v <= high;
     if (!ok) failed_checks++;
@@ -634,10 +706,10 @@ static int expect(int32_t id) {
 
 static int command(const char *cmd) {
     static const struct { const char *name; int args; } arity[] = {
-        {"run", 1}, {"frames", 1}, {"until", 3}, {"place", 3}, {"heading", 1}, {"near", 1}, {"at", 4}, {"face", 1}, {"aim", 1},
+        {"run", 1}, {"frames", 1}, {"until", 3}, {"place", 3}, {"walk", 3}, {"heading", 1}, {"near", 1}, {"at", 4}, {"face", 1}, {"aim", 1},
         {"hold", 1}, {"release", 1}, {"tap", 1}, {"pulse", 2}, {"stick", 2}, {"free", 0}, {"watch", 1}, {"unwatch", 1},
         {"every", 1}, {"show", 1}, {"info", 1}, {"list", 0}, {"skipped", 0}, {"power", 1}, {"value", 2}, {"hp", 2},
-        {"dsg", 2}, {"setdsg", 3}, {"force", 2}, {"portals", 0}, {"portal", 1}, {"cars", 0}, {"car", 1},
+        {"dsg", 2}, {"setdsg", 3}, {"force", 2}, {"portals", 0}, {"rooms", 0}, {"portal", 1}, {"cars", 0}, {"car", 1},
         {"firstperson", 0}, {"sight", 4}, {"expect", 5}, {"skiaim", 4}};
     uint32_t i;
     int32_t id;
@@ -654,6 +726,7 @@ static int command(const char *cmd) {
         return S.sight > 0 || !strcmp(w, "off") ? 1 : fail("no such perso here", w);
     }
     if (!strcmp(cmd, "run")) return run_frames((uint32_t)lroundf(num() / FRAME));
+    if (!strcmp(cmd, "walk")) { float x = num(), y = num(); return walk(x, y, num()); }
     if (!strcmp(cmd, "frames")) return run_frames((uint32_t)atoi(next()));
     if (!strcmp(cmd, "until")) {
         uint32_t b, n, k;
@@ -756,6 +829,7 @@ static int command(const char *cmd) {
     if (!strcmp(cmd, "info")) { if (!perso_word(cmd, false, false, &id)) return 0; info(id); return 1; }
     if (!strcmp(cmd, "list")) { list(); return 1; }
     if (!strcmp(cmd, "portals")) { portals(); return 1; }
+    if (!strcmp(cmd, "rooms")) { rooms(); return 1; }
     if (!strcmp(cmd, "cars")) { cars(); return 1; }
     if (!strcmp(cmd, "car")) { /* beside custom gameplay's car K, on its left, facing it (Action gets in) */
         tc_vec3 at, to;

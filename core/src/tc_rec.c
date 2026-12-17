@@ -342,7 +342,7 @@ void tc_rec_begin(tc_recorder *r, tc_viewer *v, const tc_viewer_desc *desc) {
         put(r, &v->level->data_hash, 8);
         put(r, m ? &m->data_hash : &none, 8);
     }
-    put_u32(r, c ? 1 : 0);
+    put_u32(r, c ? (uint32_t)sizeof(*c) : 0);
     if (c) put(r, c, sizeof(*c));
     put_u32(r, r->save_count);
     put(r, r->saves, saves);
@@ -492,7 +492,8 @@ static void take_text(cursor *c, char *out, uint32_t size) {
     c->left -= skip;
 }
 
-static void read_segment(cursor *c, tc_replay_segment *s) {
+/* False: its carry is another build's (tc_game_carry has changed since): refused, as another version's file is. */
+static bool read_segment(cursor *c, tc_replay_segment *s) {
     uint32_t n;
     memset(s, 0, sizeof *s);
     take_text(c, s->level, sizeof s->level);
@@ -502,12 +503,15 @@ static void read_segment(cursor *c, tc_replay_segment *s) {
     take(c, s->ai_stamp, 16);
     take(c, &s->level_hash, 8);
     take(c, &s->ai_hash, 8);
-    s->has_carry = take_u32(c) != 0;
-    if (s->has_carry) take(c, &s->carry, (uint32_t)sizeof(s->carry));
+    n = take_u32(c); /* the carry's size, 0 for none */
+    if (n && n != sizeof s->carry) return false;
+    s->has_carry = n != 0;
+    if (s->has_carry) take(c, &s->carry, n);
     n = take_u32(c);
     if (n > c->left / SAVE_ENTRY) n = c->left / SAVE_ENTRY; /* cut short: what is there */
     s->saves = c->p;
     s->save_count = n;
+    return true;
 }
 
 static void read_frame(cursor *c, float *dt, uint32_t *held, float *mouse, float *move, float *look) {
@@ -551,7 +555,7 @@ tc_result tc_replay_open(tc_replay *r, const void *data, size_t size) {
                 cap = ncap;
             }
             s = &r->segments[r->segment_count++];
-            read_segment(&c, s);
+            if (!read_segment(&c, s)) { tc_replay_close(r); return TC_ERR_STALE; }
             s->first = at;
             s->end = at;
         } else if (s) {

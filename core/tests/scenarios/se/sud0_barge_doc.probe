@@ -1,0 +1,6 @@
+# The barge Doc, met for the first time with the stick: he talks, holding Ed, gives the springs' quest (a new power) and
+# lets him go.
+sud0 power 7  run 1  near IVP_le_doc_barge1 6  run 2
+expect ed r 109 109 he_comes_up_free
+near IVP_le_doc_barge1 2  run 90
+expect ed b 87 87 he_is_free_after_the_talk

@@ -1,0 +1,6 @@
+# The sixth quest done: Doc winds up his catapult, and it throws Ed to Land.
+# (A quest not given is -1, one done 0: the first five are done, the pigs are in Ed's hands.)
+sud0 power 0x3ff  value 1 0  value 2 0  value 3 0  value 5 0  value 6 0  value 4 6  run 1
+near IVP_le_doc_barge1 2  run 32
+at IVP_la_kata 0.4 5.98 3  run 30
+expect POC_GenCineFIn active 1 1 we_are_on_land

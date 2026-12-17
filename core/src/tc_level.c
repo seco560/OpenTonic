@@ -77,6 +77,11 @@ static void free_speech(tc_speech_data *s) {
     }
     tc_free(s->dialogues);
     tc_free(s->glyphs);
+    for (i = 0; i < s->mouth_count; i++) {
+        tc_free(s->mouths[i].objects);
+        tc_free(s->mouths[i].channels);
+    }
+    tc_free(s->mouths);
     tc_free(s->exits);
     tc_free(s->atlas);
 }
@@ -598,6 +603,37 @@ static void read_cmcs(tc_cast_data *c, reader *r) {
     }
 }
 
+#define DIALOGUE_PERSO_LINE 4u /* speech.py PERSO_LINE */
+#define DIALOGUE_ROLL 8u       /* speech.py ROLL */
+
+/* .ttlv MTHS (tools/ttre/speech.py mouths_chunk). */
+static void read_mouths(tc_speech_data *s, reader *r) {
+    uint32_t i, k, n = rd_u16(r);
+    (void)rd_u16(r);
+    s->mouths = (tc_mouth *)rd_array(r, n, sizeof(tc_mouth), 8);
+    if (s->mouths) s->mouth_count = (uint16_t)n;
+    for (i = 0; i < s->mouth_count && !r->error; i++) {
+        tc_mouth *m = &s->mouths[i];
+        uint32_t objects, anims;
+        m->perso = rd_u16(r);
+        objects = rd_u16(r);
+        anims = rd_u16(r);
+        (void)rd_u16(r);
+        m->objects = (tc_mouth_object *)rd_array(r, objects, sizeof(tc_mouth_object), 6);
+        if (m->objects) m->object_count = (uint16_t)objects;
+        for (k = 0; k < m->object_count; k++) {
+            m->objects[k].object = rd_u16(r);
+            m->objects[k].phoneme[0] = rd_u8(r);
+            m->objects[k].phoneme[1] = rd_u8(r);
+            m->objects[k].phoneme[2] = rd_u8(r);
+            (void)rd_u8(r);
+        }
+        m->channels = (uint8_t *)rd_array(r, anims, 1, 1);
+        if (m->channels) m->anim_count = (uint16_t)anims;
+        for (k = 0; k < m->anim_count; k++) m->channels[k] = rd_u8(r);
+    }
+}
+
 /* .ttlv SPCH (tools/ttre/speech.py). */
 static void read_speech(tc_speech_data *s, reader *r) {
     uint32_t i, k, nd, ng;
@@ -646,7 +682,11 @@ static void read_speech(tc_speech_data *s, reader *r) {
             if (!d->text) { r->error = TC_ERR_OUT_OF_MEMORY; return; }
             for (k = 0; k < text; k++) d->text[k] = (char)rd_u8(r);
         }
-        (void)flags;
+        if (flags & DIALOGUE_PERSO_LINE) s->perso_lines = true;
+        if (flags & DIALOGUE_ROLL) {
+            d->roll = true;
+            s->credits = i + 1;
+        }
         d->events = (tc_dialogue_event *)rd_array(r, d->event_count, sizeof(tc_dialogue_event), 8);
         for (k = 0; d->events && k < d->event_count; k++) {
             d->events[k].frame = rd_u32(r);
@@ -1102,6 +1142,11 @@ tc_result tc_level_load(tc_level *level, const uint8_t *data, size_t size) {
 
     if (chunk_need(&cs, "SPCH", r)) { /* optional: what the characters say (absent: their lines end at once) */
         read_speech(&level->speech, r);
+        if ((e = chunk_end(r)) != TC_OK) goto fail;
+    }
+
+    if (chunk_need(&cs, "MTHS", r)) { /* optional: the speakers' mouths (absent: their animations' alone) */
+        read_mouths(&level->speech, r);
         if ((e = chunk_end(r)) != TC_OK) goto fail;
     }
 

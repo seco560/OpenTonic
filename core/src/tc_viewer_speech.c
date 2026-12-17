@@ -31,8 +31,8 @@ bool tc_viewer_speech_panel(tc_viewer *v, float aspect, tc_view_speech_panel *ou
     box = aspect > 4.0f / 3 ? 4.0f / 3 / aspect : 1; /* the window is the 4:3 frame's: its text keeps its shape */
     x = 0.5f - box / 2;
     out->rgba = sp->pixels;
-    out->width = TC_SPEECH_PANEL_W;
-    out->height = TC_SPEECH_PANEL_H;
+    out->width = sp->width;
+    out->height = sp->height;
     out->version = sp->version;
     out->rect[0] = x + box * (float)window[2] / 100;
     out->rect[1] = (float)window[0] / 100;

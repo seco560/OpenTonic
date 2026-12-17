@@ -12,6 +12,7 @@
 #define SCROLL_SPEED 0.01f     /* the player's: 0x3C23D70A */
 #define MAX_LINES 5
 #define UNITS_HIGH 2.0f        /* port: the window's height in font units: five lines of 0.3 from 0.8 fill it */
+#define ROLL_UNITS_WIDE 12.0f  /* port: the credits' letters as large as a line's (a panel is 12 units wide) */
 
 /* FON_004cd540 / 004cd5a0: a code's glyph; unknown codes take the space's. */
 static const tc_glyph *glyph_of(const tc_speech_data *d, uint8_t code) {
@@ -82,6 +83,17 @@ void tc_speech_start(tc_speech *s, const tc_dialogue *d) {
     s->time = 0;
     s->scrolled_out = false;
     s->text[0] = 0;
+    if (d->roll && d->text) { /* from below the panel to above it, as it is written */
+        float half = 0.5f * ROLL_UNITS_WIDE * (float)TC_SPEECH_ROLL_H / (float)TC_SPEECH_ROLL_W;
+        const char *t;
+        s->lines = 1;
+        for (t = d->text; *t; t++) s->lines += *t == '^';
+        s->y = s->y_min = -half + step;
+        s->y_max = half - step * (float)s->lines;
+        s->speed = d->frames ? (s->y_max - s->y_min) * (float)d->rate / (30 * (float)d->frames) : LONG_SPEED; /* its length */
+        s->dirty = true;
+        return;
+    }
     if (d->text) {
         size_t n = strlen(d->text);
         if (n >= sizeof(s->text)) n = sizeof(s->text) - 1;
@@ -122,6 +134,17 @@ void tc_speech_step(tc_speech *s, float dt, int scroll) {
     if (s->y != y) s->dirty = true;
 }
 
+/* The panel's pixels, w x h (a line's panel and the credits' differ). */
+static bool size_panel(tc_speech *s, uint32_t w, uint32_t h) {
+    if (s->pixels && s->width == w && s->height == h) return true;
+    tc_free(s->pixels);
+    s->pixels = (uint8_t *)tc_alloc((size_t)w * h * 4);
+    s->width = w;
+    s->height = h;
+    s->dirty = true;
+    return s->pixels != NULL;
+}
+
 /* One glyph, the atlas sampled between its texels, alpha over what is there. */
 static void draw_glyph(tc_speech *s, const tc_glyph *g, float cx, float cy, float scale) {
     const tc_speech_data *d = s->data;
@@ -129,17 +152,17 @@ static void draw_glyph(tc_speech *s, const tc_glyph *g, float cx, float cy, floa
     int y0 = (int)floorf(cy - g->half_h * scale), y1 = (int)ceilf(cy + g->half_h * scale), x, y;
     float du = (g->u1 - g->u0) / (2 * g->half_w * scale), dv = (g->v1 - g->v0) / (2 * g->half_h * scale);
     if (!(g->half_w > 0) || !(g->half_h > 0)) return;
-    for (y = y0 < 0 ? 0 : y0; y < y1 && y < (int)TC_SPEECH_PANEL_H; y++) {
+    for (y = y0 < 0 ? 0 : y0; y < y1 && y < (int)s->height; y++) {
         /* v runs up the atlas, as the font's height does (the data's rows are top first) */
         float v = g->v1 - ((float)y + 0.5f - (cy - g->half_h * scale)) * dv;
         float ty = (1 - v) * (float)d->atlas_h - 0.5f;
         int r0 = (int)floorf(ty);
         float fy = ty - (float)r0;
-        for (x = x0 < 0 ? 0 : x0; x < x1 && x < (int)TC_SPEECH_PANEL_W; x++) {
+        for (x = x0 < 0 ? 0 : x0; x < x1 && x < (int)s->width; x++) {
             float u = g->u0 + ((float)x + 0.5f - (cx - g->half_w * scale)) * du;
             float tx = u * (float)d->atlas_w - 0.5f, c[4] = {0, 0, 0, 0}, fx, a;
             int c0 = (int)floorf(tx), k, i, j;
-            uint8_t *o = &s->pixels[((size_t)y * TC_SPEECH_PANEL_W + (size_t)x) * 4];
+            uint8_t *o = &s->pixels[((size_t)y * s->width + (size_t)x) * 4];
             if (u < g->u0 || u > g->u1 || v < g->v0 || v > g->v1) continue;
             fx = tx - (float)c0;
             for (j = 0; j < 2; j++)
@@ -174,7 +197,7 @@ static uint32_t draw_line(tc_speech *s, const char *text, uint32_t from, float l
         const tc_glyph *next = text[k + 1] && text[k + 1] != '^' ? glyph_of(d, (uint8_t)text[k + 1]) : NULL;
         if (g) {
             float z = step + line - g->step + g->shift;
-            draw_glyph(s, g, (float)TC_SPEECH_PANEL_W / 2 + x * scale, (float)TC_SPEECH_PANEL_H / 2 - z * scale, scale);
+            draw_glyph(s, g, (float)s->width / 2 + x * scale, (float)s->height / 2 - z * scale, scale);
             x += d->spacing + g->advance * 0.5f;
         }
         if (next) x += next->advance * 0.5f;
@@ -185,11 +208,16 @@ static uint32_t draw_line(tc_speech *s, const char *text, uint32_t from, float l
 
 bool tc_speech_render(tc_speech *s) {
     const tc_speech_data *d = s->data;
-    float scale = (float)TC_SPEECH_PANEL_H / UNITS_HIGH, line = s->y, step = 0;
-    uint32_t i, n = TC_SPEECH_PANEL_W * TC_SPEECH_PANEL_H;
-    if (!s->dialogue || !s->text[0] || !d->atlas) return false;
+    bool roll = s->dialogue && s->dialogue->roll;
+    const char *text = roll ? s->dialogue->text : s->text;
+    float scale, half, line = s->y, step = 0;
+    uint32_t i, n;
+    if (!s->dialogue || !text || !text[0] || !d->atlas) return false;
     if (!s->dirty && s->pixels && !s->prompting) return true;
-    if (!s->pixels && !(s->pixels = (uint8_t *)tc_alloc((size_t)n * 4))) return false;
+    if (!size_panel(s, roll ? TC_SPEECH_ROLL_W : TC_SPEECH_PANEL_W, roll ? TC_SPEECH_ROLL_H : TC_SPEECH_PANEL_H)) return false;
+    scale = roll ? (float)s->width / ROLL_UNITS_WIDE : (float)s->height / UNITS_HIGH;
+    half = 0.5f * (float)s->height / scale;
+    n = s->width * s->height;
     s->prompting = false;
     for (i = 0; i < n; i++) memcpy(&s->pixels[(size_t)i * 4], d->panel, 4); /* the backdrop: LipSync.tga, one colour */
     for (i = 0; i < d->glyph_count; i++)
@@ -197,8 +225,10 @@ bool tc_speech_render(tc_speech *s) {
     {
         uint32_t from = 0;
         for (;;) {
-            uint32_t k = draw_line(s, s->text, from, line, step, scale);
-            if (!s->text[k]) break;
+            uint32_t k = from;
+            if (!roll || (line > -half + 2 * step && line < half - 2 * step)) k = draw_line(s, text, from, line, step, scale);
+            else while (text[k] && text[k] != '^') k++; /* out of the panel */
+            if (!text[k]) break;
             from = k + 1;
             line += step;
         }
@@ -215,7 +245,7 @@ bool tc_speech_render_prompt(tc_speech *s, const char *text) {
     uint32_t i;
     if (!d->atlas) return false;
     if (s->prompting && s->pixels && strncmp(s->prompt, text, sizeof(s->prompt)) == 0) return true;
-    if (!s->pixels && !(s->pixels = (uint8_t *)tc_alloc((size_t)TC_SPEECH_PANEL_W * TC_SPEECH_PANEL_H * 4))) return false;
+    if (!size_panel(s, TC_SPEECH_PANEL_W, TC_SPEECH_PANEL_H)) return false;
     memset(s->pixels, 0, (size_t)TC_SPEECH_PANEL_W * TC_SPEECH_PANEL_H * 4);
     for (i = 0; i < d->glyph_count; i++)
         if (d->glyphs[i].code == ' ') step = d->glyphs[i].step;

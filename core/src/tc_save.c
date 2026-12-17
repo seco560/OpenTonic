@@ -42,6 +42,10 @@ static void put_name(out *o, const char *s) {
     put_u8(o, (uint8_t)n);
     put(o, s, n);
 }
+static void put_values(out *o, const int16_t values[31]) {
+    int i;
+    for (i = 0; i < 31; i++) put_u16(o, (uint16_t)values[i]);
+}
 /* A chunk: its header now, its size when it ends. */
 static size_t chunk_begin(out *o, const char tag[4]) {
     put(o, tag, 4);
@@ -103,11 +107,6 @@ uint8_t *tc_game_save_make(tc_game *g, const tc_game_view *view, const char *nam
         }
         if (g->has_cast) {
             const tc_ai_globals *gl = &g->cast.globals;
-            s.carry.has_progress = 1;
-            s.carry.lives = gl->lives;
-            s.carry.powers = gl->powers;
-            s.carry.real_story = gl->real_story;
-            memcpy(s.carry.values, gl->values, sizeof(s.carry.values));
             if (gl->has_checkpoint) {
                 s.carry.has_checkpoint = 1;
                 s.carry.checkpoint[0] = gl->checkpoint.x;
@@ -116,13 +115,8 @@ uint8_t *tc_game_save_make(tc_game *g, const tc_game_view *view, const char *nam
                 s.carry.checkpoint_heading = gl->checkpoint_heading;
             }
             tc_cast_level_save(&g->cast); /* this level's saved values, as they are now */
-        } else if (g->carry && g->carry->has_progress) { /* a level without a cast: what it arrived with */
-            s.carry.has_progress = 1;
-            s.carry.lives = g->carry->lives;
-            s.carry.powers = g->carry->powers;
-            s.carry.real_story = g->carry->real_story;
-            memcpy(s.carry.values, g->carry->values, sizeof(s.carry.values));
         }
+        tc_game_carry_progress(g, &s.carry);
         s.carry.hit_points = e->ai.hit_points;
         s.carry.hit_points_max = e->ai.hit_points_max;
         tc_game_carry_fix(g, &s.carry); /* the cheat-code reader's dsgvars (the thermometers' next reward) */
@@ -132,7 +126,7 @@ uint8_t *tc_game_save_make(tc_game *g, const tc_game_view *view, const char *nam
     }
     tc_copy_text(s.carry.level, sizeof(s.carry.level), s.info.level);
     s.info.lives = s.carry.lives;
-    s.info.powers = s.carry.powers;
+    s.info.powers = s.carry.story.powers;
 
     put(&o, "TTSV", 4);
     put_u32(&o, TC_CONTAINER);
@@ -153,8 +147,8 @@ uint8_t *tc_game_save_make(tc_game *g, const tc_game_view *view, const char *nam
     put(&o, s.carry.dsg, s.carry.dsg_size);
     put_u8(&o, s.carry.has_progress);
     put_u8(&o, s.carry.lives);
-    put_u16(&o, s.carry.powers);
-    for (i = 0; i < 31; i++) put_u16(&o, (uint16_t)s.carry.values[i]);
+    put_u16(&o, s.carry.story.powers);
+    put_values(&o, s.carry.story.values);
     put_u8(&o, s.carry.has_checkpoint);
     for (i = 0; i < 3; i++) put_f32(&o, s.carry.checkpoint[i]);
     put_f32(&o, s.carry.checkpoint_heading);
@@ -163,7 +157,15 @@ uint8_t *tc_game_save_make(tc_game *g, const tc_game_view *view, const char *nam
     put_f32(&o, s.carry.vertical_fov);
     put_f32(&o, s.carry.orbit_distance);
     put_u8(&o, s.carry.closeup);
-    put_u8(&o, s.carry.real_story); /* 2026-11-21; a save made before it ends here: the stand-ins, as it was played */
+    put_u8(&o, s.carry.story.real_story); /* 2026-11-21; a save made before it ends here: the stand-ins, as it was played */
+    chunk_finish(&o, c);
+
+    c = chunk_begin(&o, "STRY"); /* since 2026-12-16 (read_stories): whose story the carry's is, and the other game's */
+    put_u8(&o, s.carry.story.edition);
+    put_u8(&o, s.carry.other.edition);
+    put_u8(&o, s.carry.other.real_story);
+    put_u16(&o, s.carry.other.powers);
+    put_values(&o, s.carry.other.values);
     chunk_finish(&o, c);
 
     c = chunk_begin(&o, "LSAV");
@@ -228,6 +230,20 @@ bool tc_save_read_info(const void *data, size_t size, tc_save_info *out) {
            out->name[0] && out->level[0];
 }
 
+/* Whose story the carry's is, and the other game's. A save from before 2026-12-16 has none: the one its level is of. */
+static tc_result read_stories(const chunks *c, const tc_save_info *info, tc_game_carry *k) {
+    reader r;
+    int i;
+    k->story.edition = (uint8_t)(info->edition + 1);
+    if (!chunk_need(c, "STRY", &r)) return TC_OK;
+    k->story.edition = rd_u8(&r);
+    k->other.edition = rd_u8(&r);
+    k->other.real_story = rd_u8(&r);
+    k->other.powers = rd_u16(&r);
+    for (i = 0; i < 31; i++) k->other.values[i] = rd_i16(&r);
+    return chunk_end(&r);
+}
+
 tc_result tc_save_read(const void *data, size_t size, tc_save_game *out) {
     chunks c;
     reader r;
@@ -251,8 +267,8 @@ tc_result tc_save_read(const void *data, size_t size, tc_save_game *out) {
     }
     k->has_progress = rd_u8(&r);
     k->lives = rd_u8(&r);
-    k->powers = rd_u16(&r);
-    for (i = 0; i < 31; i++) k->values[i] = rd_i16(&r);
+    k->story.powers = rd_u16(&r);
+    for (i = 0; i < 31; i++) k->story.values[i] = rd_i16(&r);
     k->has_checkpoint = rd_u8(&r);
     for (i = 0; i < 3; i++) k->checkpoint[i] = rd_f32(&r);
     k->checkpoint_heading = rd_f32(&r);
@@ -261,8 +277,9 @@ tc_result tc_save_read(const void *data, size_t size, tc_save_game *out) {
     k->vertical_fov = rd_f32(&r);
     k->orbit_distance = rd_f32(&r);
     k->closeup = rd_u8(&r);
-    if (r.offset < r.size) k->real_story = rd_u8(&r);
+    if (r.offset < r.size) k->story.real_story = rd_u8(&r);
     if ((res = chunk_end(&r)) != TC_OK) return res;
+    if ((res = read_stories(&c, &out->info, k)) != TC_OK) return res;
 
     chunk_need(&c, "LSAV", &r);
     n = rd_u32(&r);
@@ -302,9 +319,9 @@ void tc_save_start_new_game(tc_game_carry *out, const char *level) {
     tc_copy_text(out->level, sizeof(out->level), level);
     out->has_progress = 1;
     out->lives = 3; /* as a cast starts them (tc_cast.c: the user's, 2026-11-12) */
-    out->powers = g.powers;
-    out->real_story = g.real_story;
-    memcpy(out->values, g.values, sizeof(out->values));
+    out->story.powers = g.powers;
+    out->story.real_story = g.real_story;
+    memcpy(out->story.values, g.values, sizeof(out->story.values));
     tc_cast_level_saves_clear();
 }
 

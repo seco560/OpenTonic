@@ -70,7 +70,7 @@ COND	11	11	Cond_ReleasedBut	6	1.00	code	ButtonNotHeld
 COND	12	12	Cond_JustReleasedBut	6	1.00	code	ButtonJustReleased
 COND	13	13	Cond_CollidePersoZDDWithPerso	PZP	1.00	code	InZone
 COND	14	14	Cond_CollideModuleZDDWithPerso	PMP	1.00	code	
-COND	15	15	Cond_CollidePersoAllZDDWithPersoAllZDD	PP	1.00	code	
+COND	15	15	Cond_CollidePersoAllZDDWithPersoAllZDD	PP	1.00	code	Cond_CollidePersoAllZDDWithPersoAllZDD
 COND	16	16	Cond_CollidePersoZDDWithAnyPErso	PZ	1.00	code	
 COND	17	17	Cond_CollideModuleZDDWithAnyPerso	PM	1.00	code	
 COND	18	18	Cond_CollidePersoZDEWithPersoZDE	PEPE	1.00	code	
@@ -106,9 +106,9 @@ COND	47	47	Cond_ZDMCollideWithSlope	K	0.97	code	SlopeMaterialIs
 COND	48	48	Cond_ZDMCollideWithAttic	K	0.97	code	
 COND	49	49	Cond_ZDMCollideWithCeiling	K	0.97	code	
 COND	50	50	Cond_InEnvironmentAir		1.00	code	
-COND	51	51	Cond_InEnvironmentWater		1.00	code	
+COND	51	51	Cond_InEnvironmentWater		1.00	code	Cond_InEnvironmentWater
 COND	52	52	Cond_InEnvironmentFire		1.00	code	
-COND	53	53	Cond_IsPersoInList	iP	1.00	code	ModelNameIs?
+COND	53	53	Cond_IsPersoInList	iP	1.00	code	IsPersoInList
 COND	54	54	Cond_ListEmptyTest	i	1.00	code	IsEmpty?
 COND	55	55	Cond_IsTimeElapsed	lL	1.00	code	TimeElapsed
 COND	56	56	Cond_IsInComport	PQ	0.72	code+order	InBehaviour
@@ -167,7 +167,7 @@ COND	108					retail-only
 COND	109					retail-only	
 COND	110					retail-only	
 FUNC	0	0	Func_GetPersoAbsolutePosition		0.45	order	GetPosition
-FUNC	1	1	Func_GetAngleAroundZToPerso	P	0.62	code+order	AngleTo?
+FUNC	1	1	Func_GetAngleAroundZToPerso	P	0.62	code+order	Func_GetAngleAroundZToPerso
 FUNC	2					retail-only	
 FUNC	3	2	Func_GetWPAbsolutePosition	W	0.38	order	PositionOf?
 FUNC	4	3	Func_DistanceToPerso	P	0.36	order	DistanceTo
@@ -210,7 +210,7 @@ FUNC	40					retail-only	Lives
 FUNC	41					retail-only	
 FUNC	42					retail-only	
 FUNC	43	38	Func_GetTime		0.43	order	GetTime
-FUNC	44	39	Func_ElapsedTime	l	0.54	code+order	TimeSince?
+FUNC	44	39	Func_ElapsedTime	l	0.54	code+order	Func_ElapsedTime
 FUNC	45					retail-only	
 FUNC	46					retail-only	
 FUNC	47	40	Func_ListSize	i	1.00	code	
@@ -347,7 +347,7 @@ PROC	12					retail-only
 PROC	13	8	Proc_BecomesSonOfPerso	P	0.92	code	
 PROC	14	9	Proc_BecomesFatherOfPerso	P	0.49	order	
 PROC	15	10	Proc_FillListWithSons	i	0.89	code	
-PROC	16					retail-only	
+PROC	16					retail-only	DetachFromCarrier
 PROC	17					retail-only	SetActivity(0,0,always)
 PROC	18					retail-only	SetActivity(0,0,r)
 PROC	19					retail-only	SetActivity(0,1,always)
@@ -401,13 +401,13 @@ PROC	66	45	Proc_SetHitPoints	PL	0.82	code+order	SetHitPoints
 PROC	67	46	Proc_SetHitPointsToInit	P	0.80	code+order	
 PROC	68	47	Proc_SetHitPointsToMax	P	0.80	code+order	FillHitPoints
 PROC	69	48	Proc_AddHitPoints	PL	0.82	code+order	AddHitPoints
-PROC	70	49	Proc_SubHitPoints	PL	0.82	code+order	SetCounter70?
+PROC	70	49	Proc_SubHitPoints	PL	0.82	code+order	SubHitPoints
 PROC	71					retail-only	SetHitPointsKept?
 PROC	72	50	Proc_SetHitPointsMax	PL	1.00	read	SetHitPointsMax
-PROC	73	51	Proc_SetHitPointsMaxToInit	P	1.00	code	
-PROC	74	52	Proc_SetHitPointsMaxToMax	P	1.00	code	
-PROC	75	53	Proc_AddHitPointsMax	PL	1.00	code	
-PROC	76	54	Proc_SubHitPointsMax	PL	1.00	code	
+PROC	73	51	Proc_SetHitPointsMaxToInit	P	1.00	code	SetHitPointsMaxToInit
+PROC	74	52	Proc_SetHitPointsMaxToMax	P	1.00	code	SetHitPointsMaxToCeiling
+PROC	75	53	Proc_AddHitPointsMax	PL	1.00	code	AddHitPointsMax
+PROC	76	54	Proc_SubHitPointsMax	PL	1.00	code	SubHitPointsMax
 PROC	77					retail-only	SetLives
 PROC	78					retail-only	AddLife
 PROC	79					retail-only	TakeLife
@@ -435,7 +435,7 @@ PROC	100	75	Proc_SwapLinkTableObjects	LL	0.68	code+order
 PROC	101	76	Proc_ChangeCurrentObjectTable	J	0.62	code+order	
 PROC	102	77	Proc_CopyObjectFromTableToTable	JS	0.98	code	
 PROC	103	78	Proc_StartSpeech	O	1.00	code	
-PROC	104	79	Proc_StopSpeech		1.00	code	
+PROC	104	79	Proc_StopSpeech		1.00	code	Proc_StopSpeech
 PROC	105	80	Proc_TakeModuleControl	M	1.00	code	ResetChannelTransform?
 PROC	106	81	Proc_ReleaseModuleControl	M	1.00	code	ResetChannel?
 PROC	107	82	Proc_InitModuleCtrlWithAnimTranslation	M	1.00	code	FreezeChannelPosition?
@@ -445,8 +445,8 @@ PROC	110	85	Proc_RotateSectorLocalX	RXL	0.71	code+order
 PROC	111	86	Proc_RotateSectorLocalY	RXL	0.69	code+order	
 PROC	112	87	Proc_RotateSectorLocalZ	RXL	0.69	code+order	
 PROC	113	88	Proc_LevelSaveRotationSector	R	0.85	code+order	
-PROC	114					retail-only	
-PROC	115	89	Proc_PlayerSaveRotationSector	R	0.85	code+order	
+PROC	115					retail-only	
+PROC	114	89	Proc_PlayerSaveRotationSector	R	1.00	read	
 PROC	116	90	Proc_TranslateSector	RVL	0.80	code+order	
 PROC	117	91	Proc_TranslateLocalSector	RVL	0.76	code+order	
 PROC	118	92	Proc_SaveGame	T	1.00	code	
@@ -468,11 +468,11 @@ PROC	133	107	Proc_SetPersoLightParalleleType		1.00	code
 PROC	134	108	Proc_SetPersoLightSphericalType		1.00	code	
 PROC	135	109	Proc_SetPersoLightHotSpotType		1.00	code	
 PROC	136	110	Proc_SetPersoLightAmbientType		1.00	code	
-PROC	137					retail-only	
-PROC	138					retail-only	
-PROC	139	111	Proc_AddSurfaceHeight	FX	0.64	code+order	
+PROC	139					retail-only	
+PROC	137	111	Proc_AddSurfaceHeight	FX	1.00	read	
 PROC	140					retail-only	
-PROC	141	112	Proc_MoveSurfaceHeight	FXL	0.73	code+order	
+PROC	141					retail-only	
+PROC	138	112	Proc_MoveSurfaceHeight	FXL	1.00	read	
 PROC	142	113	Proc_AddObjectInInventory	P	0.70	code+order	
 PROC	143					retail-only	IncSaveValue
 PROC	144					retail-only	SetSaveValue
@@ -579,7 +579,7 @@ PROC	244	197	Proc_Accelerate	XX	0.62	code+order	JumpBallistic
 PROC	245	198	Proc_Turn	X	1.00	code	TurnBy
 PROC	246	199	Proc_Turn2	X	1.00	code	TurnBySpeed
 PROC	247	200	Proc_DeltaTurnPerso	PXXX	0.46	order	TurnTowardPoint
-PROC	248	201	Proc_TurnPerso	P	0.67	code+order	TurnTowardPerso?
+PROC	248	201	Proc_TurnPerso	P	0.67	code+order	Proc_TurnPerso
 PROC	249	202	Proc_ChangeAction	A	1.00	code	ChangeState
 PROC	250	203	Proc_ChangeActionRandom	A	1.00	code	
 PROC	251	204	Proc_ReInitWay	Y	1.00	code	
@@ -625,34 +625,34 @@ PROC	290					retail-only
 PROC	291					retail-only	Mode291
 PROC	292					retail-only	Mode292
 PROC	293					retail-only	
-META	0	0	Action_IncrementalTurn2	XL	1.00	code	
-META	1	1	Action_IncrementalTurn	XL	1.00	code	
-META	2	2	Action_Pursuit	PX	0.47	order	
-META	3	3	Action_DeltaPursuit	PXXX	0.47	order	
+META	0	0	Action_IncrementalTurn2	XL	1.00	code	Action_IncrementalTurn2
+META	1	1	Action_IncrementalTurn	XL	1.00	code	Action_IncrementalTurn
+META	2	2	Action_Pursuit	PX	0.47	order	Action_Pursuit
+META	3	3	Action_DeltaPursuit	PXXX	0.47	order	Action_DeltaPursuit
 META	4	4	Action_ExecuteAction	A	1.00	code	ChangeStateAndWait
-META	5	5	Action_WaitEndOfAction		0.47	order	
-META	6	6	Action_WaitEndOfAnim		0.47	order	
-META	7	7	Action_SpeakAndWaitEnd	O	1.00	code	
+META	5	5	Action_WaitEndOfAction		0.47	order	Action_WaitEndOfAction
+META	6	6	Action_WaitEndOfAnim		0.47	order	Action_WaitEndOfAnim
+META	7	7	Action_SpeakAndWaitEnd	O	1.00	code	Action_SpeakAndWaitEnd
 META	8	8	Action_ExecuteActionAndTakeObject	PA	1.00	code	
 META	9	9	Action_ExecuteActionAndPutObject	PA	1.00	code	
 META	10	10	Action_ExecuteActionAndLaunchObject	PAV	1.00	code	
 META	11	11	Action_ExecuteActionAndGenerateObject	PAV	0.75	code+order	SpawnInState?
 META	12	12	Action_AdjustPersoOnObjectAxes	PVAA	0.65	code+order	ChangeStateByDirection
 META	13	13	Action_AdjustPersoOnObject	PXXA	0.95	code	ChangeStateBySpeed
-META	14	14	Action_RunAway	PX	0.47	order	
-META	15	15	Action_IncrementalTurnPosition	VL	0.53	code+order	
-META	16	16	Action_IncrementalDeltaTurnPerso2	PLXX	0.61	code+order	
-META	17	17	Action_IncrementalTurnPerso2	PL	0.61	code+order	
-META	18	18	Action_IncrementalDeltaTurnPerso	PLXX	0.65	code+order	
-META	19	19	Action_IncrementalTurnPerso	PL	0.65	code+order	TurnTowardOverFrames
-META	20	20	Action_RunAwayWP	WX	0.47	order	
+META	14	14	Action_RunAway	PX	0.47	order	Action_RunAway
+META	15	15	Action_IncrementalTurnPosition	VL	0.53	code+order	Action_IncrementalTurnPosition
+META	16	16	Action_IncrementalDeltaTurnPerso2	PLXX	0.61	code+order	Action_IncrementalDeltaTurnPerso2
+META	17	17	Action_IncrementalTurnPerso2	PL	0.61	code+order	Action_IncrementalTurnPerso2
+META	18	18	Action_IncrementalDeltaTurnPerso	PLXX	0.65	code+order	Action_IncrementalDeltaTurnPerso
+META	19	19	Action_IncrementalTurnPerso	PL	0.65	code+order	Action_IncrementalTurnPerso
+META	20	20	Action_RunAwayWP	WX	0.47	order	Action_RunAwayWP
 META	21	21	Action_GoToWP	W	0.47	order	GoToWaypoint?
 META	22	22	Action_GoOverWay	Y	1.00	code	
 META	23	23	Action_GoOverWay3D	Y	1.00	code	
 META	24	24	Action_GoOverWayBack	Y	1.00	code	
 META	25	25	Action_GoToNextWPOfWay	Y	1.00	code	
 META	26	26	Action_GoToNextWPOfWayBack	Y	1.00	code	
-META	27	27	Action_GoToPosition	VX	0.47	order	
+META	27	27	Action_GoToPosition	VX	0.47	order	Action_GoToPosition
 META	28	28	Action_MoveLift	VVX	1.00	code	
 META	29					retail-only	
 META	30	29	Action_Camera_GoToPosition	PVX	0.47	order	

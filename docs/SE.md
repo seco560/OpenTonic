@@ -505,8 +505,7 @@ in the core's cast: the first SE level whose own persos run (`cast.SE_CAST_LEVEL
   `draw_picture` in sdl/src/main.c). Port choices: a fresh Jump / Action / Shoot skips a picture, and ends the shot
   (the follow camera and your field of view come back; the level stays explorable). The status line shows "scripted
   camera" while the shot is on.
-- Not ported: the `StartCredits` menu (the SE's scrolling credits, by the look of TEXTS/CDTSTD.TXT and CDTNME.TXT: its
-  layout is in the exe's menu code), `Proc_SetDisplayFixFlag`, SE music (its sounds are: "Sounds").
+- `StartCredits` and `Proc_SetDisplayFixFlag(0)` work since 2026-12-16: "Credits" below.
 
 **Checked headless** (a scratch probe through the viewer, 200 s; castcheck): the pictures come in the scripts' order
 (Credit06, 04, 03, 02, 05, 5 s each), then CoCo's turn, then the whole relay to Waterloo at 176-182 s, each turn
@@ -614,21 +613,80 @@ scripts, open".
   stick, one bee. The armoured kind (dsg50 = 6) only loses life struck from behind: the script's design.
 - **PROC 80** (who is in my ZDD zone), **82**, and **META 31** (the camera to a waypoint: pyramide's switches) too.
 - **sud0's barge Doc** holds Ed, shows the pair camera and lets him go (SE Ed's B71 / R28 are retail's B15 / R4).
-- Left out, each with few uses: PROC 100 (the barge Doc's object swapped, 6), 126-128 (persos' lights), 37 (four icicles of
-  the ski run), META 38 (one camera shake in cavedoc), speech, fonts.
+- Left out, each with few uses: 126-128 and FUNC 111 (persos' lights), 37 (four icicles of the ski run), META 38 (one camera
+  shake in cavedoc, BEN_Breizh's: 0.15, 0.5, 15000, 1, 2; by the exe's arithmetic a jolt of two frames that is over at
+  once), the camera's tuning procedures, pyramide's PROC 156 / 184. PROC 100 and speech came on 2026-12-16.
 
 ### Sounds (2026-12-11, `tools/ttre/se_sound.py`)
 
 - **The banks** are in retail's format (`SOUND/BNK_<n>.BNM`); an event's id is bank << 16 | index. The volume is the low byte
   of its word (some banks have tool text above it).
 - **The level's references are addresses** inside the banks as the exe loaded them. `LEVEL.SND` (plain `{id, address}` pairs)
-  resolves them, but cavedoc, Land and sud0 have none and Outro's is empty. There the banks' places are found by fitting
-  the level's references into the two heaps without gaps. Tried on the 8 levels that have a table, hidden from it: 1,941
-  references right, 0 wrong. Cavedoc 110 / 110, Land 478 / 478, sud0 246 / 246, Outro 1 / 1 resolved.
+  resolves them. Cavedoc, Land and sud0 keep theirs in their ENGLISH folder, beside their lines (found on 2026-12-16; until
+  then the banks' places were worked out from the references other levels share, and the files agree with all 831 of those).
 - **Animation events** are at retail's place but 16 bytes each (retail: 20); a launch's channel id is the record's byte +5.
 - **In the port** the events are numbered from 24576 (`SE_SOUND`) and their rows stand at the end of retail's `events.tsv`,
   with files `se<bank>_*.wav` (386 events, 302 sounds). 54 events of other kinds (music, switches) stay silent.
 - The SE's music: "Music" below (2026-12-12; the .MPX is Ubisoft's MPEG, not plain Layer II).
+
+## Speech (2026-12-16; **read** from MAID3DVR.EXE unless marked)
+
+- **The files:** `<level>.bls` (the lines) and `<level>.lsy` (which script reference is which line), as retail's but plain,
+  with a shorter record, in the level's ENGLISH folder. Voices only: the SE shows no text.
+- **A line is its speaker's own.** The game goes on while it lasts, its script starts and stops it (PROC 103 / 104, META 7),
+  a new one takes the last one's place (0x439b50), and it is heard from where the speaker stands.
+- **The mouth:** a line has three phoneme bytes a frame, and an object list's entries carry three of their own: the entry
+  nearest to the frame's is drawn on the line's channel (chunk MTHS, `speech.mouths_chunk`, `tc_cast_shown_object`).
+- **PROC 100** (`Proc_SwapLinkTableObjects`): two entries of a perso's object list trade places: what the barge Doc holds.
+- **Port choices:** one voice at a time, so another perso's line ends too; a line lasts as long as its voice (the original
+  ends it with the frames or the voice, whichever is first, and most frames end long before the English voice: do35 has
+  0.7 s of 11.5), the mouth resting where no frames are; a fresh press skips only a line its script waits for.
+- Seen in app shots: the barge Doc's talk, with his camera and his mouth moving. **Not heard.**
+
+## Pushing (2026-12-16; **read**: MAID3DVR.EXE 0x5205e7, 0x52031f, 0x51fb2b)
+
+A walker that runs into another movable perso trades momentum with it by their masses; retail's exe has no such rule, and
+there every perso stands as a wall does. Cavedoc's two pipe crates need it: Ed pushes them onto the gap, which wakes
+BEN_Breizh's machine. Port: `trade_momentum`, `keep_contact`, `respond_push` (tc_mec_walk.c), the mass from the perso's
+card (`tc_cast.c pushable_mass`, SE levels only, card types 0 and 4). The crates go at 2 to 3 units a second.
+
+## Story (2026-12-16, headless: `make -C core storycheck-se`)
+
+The SE's own progression, with retail's Ed, from the first level to the credits:
+1. Cavedoc: the robot beaten gives the stick, the stick works the lever, Doc is out of his cage, talks and takes Ed to sud0.
+2. Sud0: the barge Doc gives the quests one after the other (powers 0xf, 0x8f, 0x18f, 0x38f, 0x3ff) as their six objects of
+   a kind come back from the worlds.
+3. All done: the catapult throws Ed to Land. Land's end (Grogh's scene, Cinematique 2) leads to the outro and its credits.
+
+What it needed: the catapult's zone (held back until now, as on retail's sud0), the level-change function's arguments (the
+SE's `ChangeMapAtPosition` has no number before the places), the level-saved variables of SE persos, models whose script
+tables are empty, and Ed's behaviours matched better (`se_ed.py`):
+- A bare `ForceBehaviour(Ed, B0)` after a hold takes his reflex R0 with it: without it he stayed in R37 and was held again
+  the next time he left the ground (29 places, cavedoc's machine and Land's entrance among them).
+- SE B34 (Super Ed standing, what the bars ask) is retail's B93: until then no bars could be bent on any SE level. SE B5
+  (held) is B15: pyramide's turning room. B17 asked about, not forced, is B95.
+- **Rooms that turn** (PROC 113 / 114 `Level` / `PlayerSaveRotationSector`): a turn so marked is there on the next visit and
+  in a saved game (pyramide's room, cock01's fridge). The water's heights are not saved, as in the exe.
+- Squashed platforms: "Moving collision, read" in docs/ENGINE.md.
+
+## Two stories (2026-12-16, **port**)
+
+Retail and the SE count Doc's six objects in the same save values, so one game would spend the other's. Each has its own
+powers and values now (`tc_game_story`): the level Ed is on uses its own game's, the other's waits (`tc_game_carry.other`,
+the save file's STRY chunk). Lives and the bees in hand are his, shared. The first arrival from a real story begins the
+other game's; from the level picker a level starts with every power, as before.
+**To play the SE's story from its start:** open SE cavedoc from the picker, then the debug menu (F4), "Story start", "Reload
+the level"; or a new Retail game, through an arch to an SE level.
+
+## Credits (2026-12-16)
+
+The outro's `StartMenuWithoutPauseGame('StartCredits')` (PROC 208) rolls the SE's credits over the parade of characters.
+**Read:** the texts (TEXTS/CDTSTD.TXT headings, CDTNME.TXT names); flags 0 to `SetDisplayFixFlag` (PROC 206) hide the whole HUD
+(retail `GAM_00410e20`, `GAM_0041a720`), which retail's outro asks for too. **Port choices:** the layout (its menu file,
+CREDITS.MNU, is not on the disc), retail's FontLips, the roll as long as the parade (163 s, so the last name leaves with
+Napoleon), the text right of the characters; at the end, or at a fresh press, Ed goes back to the SE's sud0. Headings that
+no comment in CDTNME.TXT ties to a name (Music, Voice direction, Sound engineer ...) are left out, not guessed. Retail's hint
+scenes ask for flags 0x40: not followed, since they are played here with the HUD.
 
 ## Texts and fonts (2026-12-11)
 

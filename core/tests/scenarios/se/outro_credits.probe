@@ -1,0 +1,2 @@
+# The outro's five pictures, its credits over the parade, and the way back to the hub.
+outro  run 230  expect ZOR_LaDalle b 0 65535 back_to_the_hub

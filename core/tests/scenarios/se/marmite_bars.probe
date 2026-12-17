@@ -1,0 +1,8 @@
+# The cooking pot's popcorn: Super Ed bends the bars, walks through, and is himself again on the other side.
+marmite power 7  run 1  near VIM_distrib -1.5  face VIM_distrib  run 1  tap action  run 5
+expect ed b 93 93 super_ed
+near VIM_grille -1.4  face VIM_grille  run 0.6  hold action  run 4  release action  run 1
+expect VIM_grille st 1 1 the_bars_are_bent
+walk -113.5 96.5 4  run 2
+expect ed x -114.5 -112.5 he_walked_through
+expect ed b 87 87 himself_again

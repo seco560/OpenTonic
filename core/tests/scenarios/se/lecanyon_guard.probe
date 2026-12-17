@@ -1,0 +1,6 @@
+# LeCanyon's guard at the well: he sees Ed and hurts him; swings of the stick beat him, and he is gone.
+LeCanyon power 7  run 2  near CHR_GardePuits 3  run 4  expect ed hp 1 4 he_hurts_him
+     aim CHR_GardePuits
+     near CHR_GardePuits 1.5  tap shoot  run 1.5  near CHR_GardePuits 1.5  tap shoot  run 1.5
+     near CHR_GardePuits 1.5  tap shoot  run 1.5  near CHR_GardePuits 1.5  tap shoot  run 5
+     expect CHR_GardePuits active 0 0 he_is_beaten  expect ed b 87 87 and_ed_is_free

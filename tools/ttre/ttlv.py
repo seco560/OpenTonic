@@ -88,6 +88,7 @@ Chunks, in file order (* = only when the level has one; every other chunk is req
   SSEV* the sectors' sound events (the Special Edition: its music and ambiences; docs/SE.md "Music"; reader
         core/src/tc_level.c): u16 n_sectors (= SECT's), u16 0, n_sectors x { u16 n, n x { u16 sector left (0xFFFF: any),
         u16 the core's sound event } }: sent when the main character goes from that sector into this one
+  MTHS* the Special Edition's speakers' mouths (2026-12-16; speech.py mouths_chunk)
   SCNX* a hint scene's way out (2026-11-18; speech.py Table.exits; reader core/src/tc_level.c): u16 n, u16 0,
         n x { u16 speaker behaviour, u16 0, f32 point[3] }: entered after its line, the core walks Ed to the point
   SPIK* the sound events that play one of several clips at random (2026-11-18; tools/ttre/sfx.py random_events; reader
@@ -137,7 +138,7 @@ import math
 import os
 import struct
 
-from . import ai, cast, chunks, export, gf, level, se_ed, sfx
+from . import ai, cast, chunks, export, gf, level, se_ed, sfx, speech
 
 ALPHA_TEST = 1 << 0  # TC_FLAG_ALPHA_TEST: a cut-out (texture flags 0x12, see surface())
 TRANSPARENT = 1 << 1  # TC_FLAG_TRANSPARENT: alpha blended (texture flag 0x8, see surface())
@@ -429,14 +430,16 @@ def write(data, path, tex_root='files/out/Textures', persos=True, ed_donor=None,
     fix_ed = data.perso_in_fix[0][0] if data.perso_in_fix else None
     # The cast (cast.py): every object their families' animations show, as extra parts on channel 0xFFFF
     cast_list, cast_skipped = cast.select(data) if persos else ([], {})
-    cast_locs, family_cache, prso_index = {loc for loc, _, _ in cast_list}, {}, {}
+    cast_ais = {loc: a for loc, _, a in cast_list}
+    cast_locs, family_cache, prso_index = set(cast_ais), {}, {}
     for p in data.persos() + data.spawnables() if cast_locs else ():
         if p.loc in cast_locs:
             p3d = data.lv.ptr(p.loc)
             fam = data.lv.ptr(p3d, 0x14) if p3d else None
             if fam not in family_cache:
                 family_cache[fam] = cast.family_anims(data, data.family_states(fam))
-            cast.load_cast_objects(data, p, family_cache[fam][1])
+            others = speech.special_objects(data, cast_ais[p.loc]) if data.se else ()
+            cast.load_cast_objects(data, p, family_cache[fam][1], others)
     spawned = [t for t in data.spawnables() if t.loc in cast_locs] if persos else []  # drawn when instanced (cast SPAWN)
     for p in data.persos() + spawned if persos else ():
         if data.perso_names(p.loc)[1] == cast.SCENE_ED:  # the real Ed plays the scene: this one is neither drawn nor met
@@ -548,6 +551,7 @@ def write(data, path, tex_root='files/out/Textures', persos=True, ed_donor=None,
         with open(os.path.splitext(path)[0] + '_cast.txt', 'w', encoding='utf-8') as f:
             f.write(f'{len(cast_list)} persos run their AI; left out: {cast_skipped}\n' + '\n'.join(listing) + '\n')
     spch = data.speech().chunk() if persos else None
+    mths = speech.mouths_chunk(data, cast_list, cast.se_numbers(data, retail_ed)) if spch and data.se else None
     prtc = ai.particles_chunk(data, lambda t: texture_id(t)[0]) if persos and ai.particle_sources(data) else None
     scnx = data.speech().exits_chunk() if spch else None
     fog = data.fog() or (0.0, 0.0, (0.0, 0.0, 0.0))
@@ -571,6 +575,7 @@ def write(data, path, tex_root='files/out/Textures', persos=True, ed_donor=None,
            ('SPOT', spots(data)) if persos and not data.se else None,
            ('SPCH', spch) if spch else None,
            ('SCNX', scnx) if scnx else None,
+           ('MTHS', mths) if mths else None,
            ('EDIT', struct.pack('<I', 1)) if data.se else None,
            ('SND3', snd3(data, sect.sectors)) if not data.se else None,
            ('SSEV', ssev_chunk) if ssev_chunk else None,
@@ -645,7 +650,7 @@ def ssev(data, sectors):
     for s in sectors:
         got = []
         for left, loc in s.sound_events:
-            e = at(sfx.mem_address(loc), data.un('I', loc)[0])
+            e = at(sfx.mem_address(loc))
             if e is not None and e <= 0xFFFF:
                 got.append((0xFFFF if left is None else left, e))
         rows.append(struct.pack(f'<H{2 * len(got)}H', len(got), *(v for pair in got for v in pair)))

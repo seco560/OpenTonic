@@ -165,7 +165,14 @@ import TonicCore
         view.depthStencilPixelFormat = .invalid
         view.sampleCount = 1
         view.preferredFramesPerSecond = 120
-        if Renderer.shotPrefix != nil { view.framebufferOnly = false }  // the frames can be read back (shots)
+        if Renderer.shotPrefix != nil {  // shots: frames of its own, one after the other, whether the screen is on or not
+            view.isPaused = true
+            view.enableSetNeedsDisplay = false
+            Renderer.shotTimer?.invalidate()  // the last level's
+            Renderer.shotTimer = Timer.scheduledTimer(withTimeInterval: 0.001, repeats: true) { [weak view] _ in
+                MainActor.assumeIsolated { view?.draw() }
+            }
+        }
         memoryless = device.supportsFamily(.apple7)  // Apple silicon
 
         // Inside OpenTonic.app the shader sits in Contents/Resources; `swift run` builds use the SwiftPM bundle.
@@ -471,6 +478,20 @@ import TonicCore
     private static let shotPhoto = Double(ProcessInfo.processInfo.environment["OPENTONIC_SHOT_PHOTO"] ?? "")
     private var shotPhotoDone = 0
     private var shotScript = ShotScript(ProcessInfo.processInfo.environment["OPENTONIC_SHOT_DO"] ?? "")
+    private static var shotTimer: Timer?
+    private var shotTarget: MTLTexture?
+    private static let shotStep: Float = 1 / 60  // the game's time per frame: the same shots every run
+
+    /// The texture a shot's frame is drawn into, in the drawable's place.
+    private func shotTexture(_ width: Int, _ height: Int) -> MTLTexture? {
+        if let t = shotTarget, t.width == width, t.height == height { return t }
+        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
+        d.usage = [.renderTarget, .shaderRead]
+        d.storageMode = .private
+        shotTarget = device.makeTexture(descriptor: d)
+        return shotTarget
+    }
+
     private var shotClock = 0.0, shotNext = 0, shotsPending = 0, shotPlaced = false
 
     private func takeShot(_ cmd: MTLCommandBuffer, _ texture: MTLTexture) {
@@ -586,7 +607,7 @@ import TonicCore
     func draw(in view: MTKView) {
         guard let v = viewer?.raw else { return }
         let now = CACurrentMediaTime()
-        let dt = Float(min(now - (lastTime ?? now), 0.1))
+        let dt = Renderer.shotPrefix != nil ? Renderer.shotStep : Float(min(now - (lastTime ?? now), 0.1))
         lastTime = now
         var commands = gamepad.poll(v, dt: dt, watching: playback != nil && playback?.paused != true, photo: inPhotoMode())
         if commands.contains(.photo) {
@@ -613,14 +634,16 @@ import TonicCore
         let size = view.drawableSize
         var f = tc_view_frame()
         tc_viewer_frame(v, Float(size.width / max(size.height, 1)), &f)
-        guard size.width >= 1, size.height >= 1, ensureTargets(Int(size.width), Int(size.height)),
-              let drawable = view.currentDrawable, let cmd = queue.makeCommandBuffer() else { return }
+        guard size.width >= 1, size.height >= 1, ensureTargets(Int(size.width), Int(size.height)) else { return }
+        let drawable = Renderer.shotPrefix == nil ? view.currentDrawable : nil
+        guard let shown = Renderer.shotPrefix == nil ? drawable?.texture : shotTexture(Int(size.width), Int(size.height)),
+              let cmd = queue.makeCommandBuffer() else { return }
         // Draw multisampled and resolve, into the drawable or the supersampled target (filtered into the drawable after).
         let pass = MTLRenderPassDescriptor()
         let color = pass.colorAttachments[0]!
         color.clearColor = MTLClearColor(red: Double(f.clear_color.0), green: Double(f.clear_color.1), blue: Double(f.clear_color.2), alpha: 1)
         color.loadAction = .clear
-        let out = scaled ?? drawable.texture
+        let out = scaled ?? shown
         if let msaaColor {
             color.texture = msaaColor
             color.resolveTexture = out
@@ -707,7 +730,7 @@ import TonicCore
         enc.endEncoding()
         if let scaled {  // supersampled: filter it down into the drawable
             let p = MTLRenderPassDescriptor()
-            p.colorAttachments[0].texture = drawable.texture
+            p.colorAttachments[0].texture = shown
             p.colorAttachments[0].loadAction = .dontCare
             p.colorAttachments[0].storeAction = .store
             if let down = cmd.makeRenderCommandEncoder(descriptor: p) {
@@ -717,9 +740,9 @@ import TonicCore
                 down.endEncoding()
             }
         }
-        if photoWanted, !drawable.texture.isFramebufferOnly {  // the frame as shown (asked for in photo mode)
+        if photoWanted, !shown.isFramebufferOnly {  // the frame as shown (asked for in photo mode)
             photoWanted = false
-            if inPhotoMode() { takePhoto(cmd, drawable.texture) }
+            if inPhotoMode() { takePhoto(cmd, shown) }
             photoFlashStart = CACurrentMediaTime()
             if Renderer.shotPrefix == nil { view.framebufferOnly = true }
         }
@@ -752,12 +775,13 @@ import TonicCore
                 tc_viewer_set_action(v, tc_view_action(rawValue: action), held)
             }
             if shotNext < Renderer.shotTimes.count, shotClock >= Renderer.shotTimes[shotNext] {
-                takeShot(cmd, drawable.texture)
+                takeShot(cmd, shown)
                 shotNext += 1
             }
         }
-        cmd.present(drawable)
+        if let drawable { cmd.present(drawable) }
         cmd.commit()
+        if Renderer.shotPrefix != nil { cmd.waitUntilCompleted() }
         if !pendingSent, playback == nil, let carry = viewer?.pendingLevel {
             pendingSent = true
             let send = onPendingLevel
@@ -886,7 +910,7 @@ import TonicCore
     private func drawSpeech(_ enc: MTLRenderCommandEncoder, _ v: UnsafeMutablePointer<tc_viewer>, _ aspect: Float) {
         var p = tc_view_speech_panel()
         guard tc_viewer_speech_panel(v, aspect, &p), let rgba = p.rgba else { return }
-        if speechTextures.isEmpty {
+        if speechTextures.first.map({ $0.width != Int(p.width) || $0.height != Int(p.height) }) ?? true { // the credits' is larger
             let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: Int(p.width), height: Int(p.height),
                                                              mipmapped: false)
             speechTextures = (0..<3).compactMap { _ in device.makeTexture(descriptor: d) }

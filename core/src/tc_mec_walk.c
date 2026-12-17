@@ -304,6 +304,7 @@ static void sweep_obstacle(sweep_ctx *x, const tc_obstacle *ob, bool zones_only,
             if (x->found ? !(h.t < x->best.t) : !(h.t < 2)) continue;
             h.point = tc_m34_point(&q->m, h.point);
             h.normal = tc_v3_scale(tc_m34_vector(&q->m, h.normal), 1 / q->scale);
+            if (q->squashed) h.normal = tc_v3_normalize(h.normal); /* port: the exe leaves its length */
             h.zone_type = zone_type(x->flags);
             h.own_flags = x->flags;
             h.own_rebound = x->rebound;
@@ -539,6 +540,20 @@ static uint32_t respond_wall(collide_ctx *x, const tc_mec_hit *h, float up_dot) 
     return 4;
 }
 
+/* The contact's record: the ground's (+0xCC) or the wall's (+0x148), by its class. */
+static void keep_contact(tc_mec_walk *w, const tc_mec_hit *h, uint32_t bits) {
+    if (bits & (TC_AI_CONTACT_GROUND | TC_AI_CONTACT_SLOPE)) {
+        if (!(bits & TC_MEC_STEPPED)) keep_ground(w, h);
+        return;
+    }
+    w->wall_normal = h->normal;
+    w->wall_grip = hit_grip(h);
+    w->wall_tri = h->tri ? h->tri->source : UINT32_MAX;
+    w->wall_touched = h->tri ? 0 : h->collide_id;
+    w->wall_own = h->own_flags;
+    w->wall_kind = (uint8_t)h->kind;
+}
+
 /* MEC_004bc477: classify by normal . up with the card's cosines, respond, push the target out by 0.01. */
 static uint32_t classify(collide_ctx *x, const tc_mec_hit *h) {
     float c = fminf(fmaxf(tc_v3_dot(h->normal, UP), -1), 1);
@@ -555,16 +570,7 @@ static uint32_t classify(collide_ctx *x, const tc_mec_hit *h) {
         respond_ceiling(x, h);
         bits = c >= card_f(x->card, 0x28, -0.70710677f) ? TC_AI_CONTACT_OVERHANG : TC_AI_CONTACT_CEILING;
     }
-    if (bits & (TC_AI_CONTACT_GROUND | TC_AI_CONTACT_SLOPE)) {
-        if (!(bits & TC_MEC_STEPPED)) keep_ground(x->w, h);
-    } else {
-        x->w->wall_normal = h->normal;
-        x->w->wall_grip = hit_grip(h);
-        x->w->wall_tri = h->tri ? h->tri->source : UINT32_MAX;
-        x->w->wall_touched = h->tri ? 0 : h->collide_id;
-        x->w->wall_own = h->own_flags;
-        x->w->wall_kind = (uint8_t)h->kind;
-    }
+    keep_contact(x->w, h, bits);
     x->target = tc_v3_add(x->target, tc_v3_scale(h->normal, PUSH_OUT));
     return bits;
 }
@@ -586,12 +592,58 @@ static void keep_other(collide_ctx *x, const tc_mec_hit *h) {
 /* Whether the contact is a mover's feet (zone type 1 or 2), as MEC_004bd689 asks before a perso carries it. */
 static bool on_feet(const tc_mec_hit *h) { return h->zone_type == 1 || h->zone_type == 2; }
 
+/* The Special Edition's exchange of momentum (0x51fb2b): the two velocities after a contact, from each other's masses and
+ * k, how much it gives back (0: a dead stop for both). Whole velocities, not their parts along the normal. As read: the
+ * exe tests the ratio against 1/4 before 1/16, so its last case is never reached. */
+static void trade_momentum(tc_vec3 *v, float mass, tc_vec3 *other, float other_mass, float k) {
+    tc_vec3 a = *v, b = *other;
+    float ratio = mass / other_mass, own, theirs, sum = mass + other_mass;
+    if (ratio > 16) { /* it goes through */
+        *other = tc_v3_sub(a, tc_v3_scale(b, k));
+    } else if (ratio > 4) {
+        *v = tc_v3_add(a, tc_v3_scale(b, k * 2 / ratio));
+        *other = tc_v3_sub(tc_v3_scale(a, 2), tc_v3_scale(b, k));
+    } else if (ratio < 0.25f) { /* it bounces off */
+        *v = tc_v3_sub(tc_v3_scale(b, 2), tc_v3_scale(a, k));
+        *other = tc_v3_add(b, tc_v3_scale(a, k * 2 * ratio));
+    } else {
+        own = fminf(k / ratio, 1), theirs = fminf(k * ratio, 1);
+        *v = tc_v3_div(tc_v3_add(tc_v3_scale(a, (mass - other_mass) * own), tc_v3_scale(b, 2 * other_mass * theirs)), sum);
+        *other = tc_v3_div(tc_v3_add(tc_v3_scale(b, (other_mass - mass) * theirs), tc_v3_scale(a, 2 * mass * own)), sum);
+    }
+}
+
+/* A walker against another that can be pushed (tc_obstacle.mass): 0x5205e7's last case, 0x52031f; the contact's bits by
+ * its slope alone (0x52f2a3). 0: not one, or not moving into it (the exe ends the move there; here the usual response
+ * takes it). */
+static uint32_t respond_push(collide_ctx *x, const tc_mec_hit *h, tc_obstacle *ob, float up_dot) {
+    float mass = card_f(x->card, 4, 0);
+    uint32_t bits;
+    tc_vec3 at, other;
+    if (!ob || !(ob->mass > 0) || !(mass > 0) || tc_v3_dot(x->velocity, h->normal) > 0) return 0;
+    at = impact(x, h->t);
+    other = ob->pushed ? ob->push : ob->velocity;
+    trade_momentum(&x->velocity, mass, &other, ob->mass, 1 - clamp01(hit_rebound(h)));
+    ob->push = other;
+    ob->pushed = true;
+    continue_from(x, at, h->t);
+    bits = up_dot >= card_f(x->card, 0x1C, 0.70710677f)    ? TC_AI_CONTACT_GROUND
+           : up_dot >= card_f(x->card, 0x20, 0.5f)         ? TC_AI_CONTACT_SLOPE
+           : up_dot >= card_f(x->card, 0x24, -0.5f)        ? TC_AI_CONTACT_WALL
+           : up_dot >= card_f(x->card, 0x28, -0.70710677f) ? TC_AI_CONTACT_OVERHANG
+                                                           : TC_AI_CONTACT_CEILING;
+    keep_other(x, h);
+    keep_contact(x->w, h, bits);
+    x->target = tc_v3_add(x->target, tc_v3_scale(h->normal, PUSH_OUT));
+    return bits;
+}
+
 /* Port (2026-11-21): the exe takes every contact of a move (up to 5); the port the earliest only. Standing on carota's
  * guided platform IVP_plate_forme1, Ed's body sphere (zone type 4, collide flag 2) is the only one on its deck, so the
  * feet's contact the exe would also see never came and the platform never knew him on it (its B2 waits for
  * StandingOnPerso): it stayed where it was. A body contact on the carrier's top (within the ground slope) rides too. */
 static uint32_t respond_perso(collide_ctx *x, const tc_mec_hit *h) {
-    const tc_obstacle *ob = tc_obstacles_find(x->world->obstacles, h->obstacle);
+    tc_obstacle *ob = tc_obstacles_find(x->world->obstacles, h->obstacle);
     float c = fminf(fmaxf(tc_v3_dot(h->normal, UP), -1), 1), ground = card_f(x->card, 0x1C, 0.70710677f);
     bool ride = x->card && (tc_ai_card_u32(x->card, 0x3C) & 0xFF) && ob && (ob->flags & TC_PCOL_CARRIES);
     uint32_t bits;
@@ -608,6 +660,7 @@ static uint32_t respond_perso(collide_ctx *x, const tc_mec_hit *h) {
         x->target = tc_v3_add(x->target, tc_v3_scale(h->normal, PUSH_OUT));
         return bits;
     }
+    if ((bits = respond_push(x, h, ob, c)) != 0) return bits;
     bits = classify(x, h);
     if ((bits & TC_MEC_STEPPED) && ride) {
         keep_other(x, h);

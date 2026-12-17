@@ -40,6 +40,40 @@ void tc_game_start_transition(tc_game *g, bool reveal) {
     if (!reveal) g->main.driver.screen_covered = true;
 }
 
+/* The progress Ed arrives with, for this level: its own game's story goes to the cast's globals, the other's is kept. The
+ * first arrival in a game begins its story when the one Ed comes from is a real one (tc_game_story.real_story); from the
+ * level picker's stand-in play it stays as the cast starts it, every power. */
+static void take_progress(tc_game *g, const tc_game_carry *c) {
+    tc_ai_globals *gl = &g->cast.globals;
+    bool crossed = c->story.edition && c->story.edition != g->level->edition + 1;
+    const tc_game_story *mine = crossed ? &c->other : &c->story;
+    g->other_story = crossed ? c->story : c->other;
+    gl->lives = c->lives;
+    if (mine->edition) {
+        gl->powers = mine->powers;
+        gl->real_story = mine->real_story != 0;
+        memcpy(gl->values, mine->values, sizeof gl->values);
+    } else if (c->story.real_story) tc_ai_globals_new_game(gl);
+}
+
+void tc_game_carry_progress(const tc_game *g, tc_game_carry *c) {
+    if (g->has_cast) {
+        const tc_ai_globals *gl = &g->cast.globals;
+        c->has_progress = 1;
+        c->lives = gl->lives;
+        c->story.edition = (uint8_t)(g->level->edition + 1);
+        c->story.real_story = gl->real_story;
+        c->story.powers = gl->powers;
+        memcpy(c->story.values, gl->values, sizeof c->story.values);
+        c->other = g->other_story;
+    } else if (g->carry && g->carry != c) { /* a level without a cast: what it arrived with (tc_game_arrive) */
+        c->has_progress = g->carry->has_progress;
+        c->lives = g->carry->lives;
+        c->story = g->carry->story;
+        c->other = g->carry->other;
+    }
+}
+
 void tc_game_arrive(tc_game *g, const tc_game_carry *c) {
     const tc_ai_model *m = ed_model(g);
     uint16_t i;
@@ -47,20 +81,15 @@ void tc_game_arrive(tc_game *g, const tc_game_carry *c) {
     if (c->dsg_size && c->dsg_size == m->dsg.size && g->main.driver.ai.dsg) memcpy(g->main.driver.ai.dsg, c->dsg, c->dsg_size);
     if (c->clock_ms) g->main.driver.ai.time_ms = c->clock_ms; /* his timestamps' clock goes on (tc_game_carry.clock_ms) */
     if (c->has_progress && g->has_cast) { /* before the cast's first tick: its scripts' first tests see them */
-        tc_ai_globals *gl = &g->cast.globals;
-        gl->lives = c->lives;
-        gl->powers = c->powers;
-        gl->real_story = c->real_story != 0;
-        memcpy(gl->values, c->values, sizeof gl->values);
+        take_progress(g, c);
     } else if (c->has_progress && !g->carry) { /* a level without a cast (an imported one: the SSX courses): nothing here
                                                 * holds the progress, so it is kept for the way out (custom.py's arches) */
         tc_game_carry *keep = (tc_game_carry *)tc_calloc(1, sizeof(*keep));
         if (keep) {
             keep->has_progress = true;
             keep->lives = c->lives;
-            keep->powers = c->powers;
-            keep->real_story = c->real_story;
-            memcpy(keep->values, c->values, sizeof keep->values);
+            keep->story = c->story;
+            keep->other = c->other;
             g->carry = keep;
         }
     }
@@ -90,6 +119,10 @@ void tc_game_arrive(tc_game *g, const tc_game_carry *c) {
         uint32_t size;
         uint8_t *dsg = tc_cast_fix_dsg(&g->cast, 2, &size);
         if (dsg && size == c->fix_dsg_size) memcpy(dsg, c->fix_dsg, size);
+        else if (c->fix_dsg_size <= TC_GAME_CARRY_FIX_DSG) {
+            g->kept_fix_size = c->fix_dsg_size;
+            memcpy(g->kept_fix, c->fix_dsg, c->fix_dsg_size);
+        }
     }
     if (c->hit_points_max > 0) {
         tc_ai_perso *a = &g->main.driver.ai;
@@ -101,7 +134,8 @@ void tc_game_arrive(tc_game *g, const tc_game_carry *c) {
 
 void tc_game_carry_fix(const tc_game *g, tc_game_carry *c) {
     uint32_t size = 0;
-    uint8_t *dsg = g->has_cast ? tc_cast_fix_dsg((tc_cast *)&g->cast, 2, &size) : NULL;
+    const uint8_t *dsg = g->has_cast ? tc_cast_fix_dsg((tc_cast *)&g->cast, 2, &size) : NULL;
+    if (g->kept_fix_size) { dsg = g->kept_fix; size = g->kept_fix_size; }
     if (dsg && size <= TC_GAME_CARRY_FIX_DSG) {
         c->fix_dsg_size = size;
         memcpy(c->fix_dsg, dsg, size);
@@ -153,16 +187,8 @@ void tc_game_update_portals(tc_game *g, float dt, const tc_game_view *view) {
             c->vertical_fov = view->vertical_fov;
             c->orbit_distance = TC_CAM_PORTAL_DISTANCE; /* not the wheel's zoom: a fixed close start (tc_cam.h) */
             c->closeup = view->closeup;
-            /* without a cast: the progress it arrived with, if any (kept by tc_game_arrive) */
-            if (g->has_cast) c->has_progress = true;
             if (g->has_cast) tc_cast_level_save(&g->cast); /* the way out: the level's saved values */
-            if (g->has_cast) {
-                const tc_ai_globals *gl = &g->cast.globals;
-                c->lives = gl->lives;
-                c->powers = gl->powers;
-                c->real_story = gl->real_story;
-                memcpy(c->values, gl->values, sizeof c->values);
-            }
+            tc_game_carry_progress(g, c);
             c->has_checkpoint = 0; /* a saved game's arrival only (tc_save.h) */
             /* Ed's hit points and their maximum go on (his std game is the fix's: the exe fills them only at a new game,
              * GAM_StdGame_004237e0 with DAT_008c1767), and so do the fix persos' dsgvars (tc_game_carry_fix) */
@@ -179,32 +205,18 @@ void tc_game_update_portals(tc_game *g, float dt, const tc_game_view *view) {
     if (g->phase == TC_GP_REVEAL && tc_transition_step(&g->transition, dt)) g->phase = TC_GP_PLAY;
 }
 
-/* The game's state the debug menu shows and sets: the cast's (Ed's scripts share it), else Ed's own, else none. */
-static const tc_ai_globals *progress(const tc_game *g) {
-    if (!g->main.has_driver) return NULL;
-    if (g->has_cast) return &g->cast.globals;
-    return g->main.driver.ai.globals ? g->main.driver.ai.globals : &g->main.driver.ai.own_globals;
-}
-
 void tc_game_reload(tc_game *g, const tc_game_view *view) {
     tc_game_carry *c;
-    const tc_ai_globals *gl = progress(g);
     if (!g->main.level_name[0] || g->phase == TC_GP_LOADING || g->phase == TC_GP_PENDING) return;
-    c = g->carry ? g->carry : (tc_game_carry *)tc_calloc(1, sizeof(*c));
+    c = (tc_game_carry *)tc_calloc(1, sizeof(*c));
     if (!c) return;
-    memset(c, 0, sizeof(*c));
     if (g->has_cast) tc_cast_level_save(&g->cast); /* as on any way out of the level */
     tc_copy_text(c->level, sizeof(c->level), g->main.level_name);
     c->vertical_fov = view->vertical_fov;
     c->orbit_distance = view->orbit_distance;
     c->closeup = view->closeup;
-    if (gl) {
-        c->has_progress = 1;
-        c->lives = gl->lives;
-        c->powers = gl->powers;
-        c->real_story = gl->real_story;
-        memcpy(c->values, gl->values, sizeof c->values);
-    }
+    tc_game_carry_progress(g, c);
+    tc_free(g->carry);
     g->carry = c;
     g->loading_time = 0;
     g->phase = g->main.has_driver ? TC_GP_LOADING : TC_GP_PENDING; /* tc_game_update_portals runs the loading screen's time */

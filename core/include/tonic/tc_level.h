@@ -314,10 +314,27 @@ typedef struct tc_dialogue {
     uint8_t *phonemes;           /* frames x 3 */
     char *text;                  /* the game's 8-bit codes, NUL-terminated; NULL none */
     tc_dialogue_event *events;   /* the speaker goes to `state` at `frame` (GAM_00437260) */
+    bool roll;                   /* the credits (docs/SE.md "Credits"): nobody's line; its '^' are kept, it rolls by */
 } tc_dialogue;
+/* A speaker's mouth (.ttlv MTHS, tools/ttre/speech.py mouths_chunk; docs/SE.md "Speech"): while it says a line, the
+ * object of its list whose phonemes are nearest to the line's frame is drawn on its mouth's channel. */
+typedef struct tc_mouth_object { uint16_t object; uint8_t phoneme[3]; } tc_mouth_object;
+typedef struct tc_mouth {
+    uint16_t perso, object_count, anim_count;
+    tc_mouth_object *objects;
+    uint8_t *channels;           /* per animation of its family: the mouth's channel, TC_MOUTH_NO_CHANNEL none */
+} tc_mouth;
+#define TC_MOUTH_NO_CHANNEL 0xFFu
+#define TC_PHONEME_NONE 0xCu     /* a frame's first phoneme byte: the mouth stays the animation's */
 typedef struct tc_speech_data {
     uint32_t dialogue_count, glyph_count;
     tc_dialogue *dialogues;
+    /* The Special Edition's lines (.ttlv SPCH flag 4): each is its speaker's own. The game goes on meanwhile, its script
+     * says when it starts, ends and gives way to another, and it is heard from where the speaker is (docs/SE.md "Speech") */
+    bool perso_lines;
+    uint32_t credits;            /* the dialogue that is the credits (1-based), 0 none */
+    uint16_t mouth_count;
+    tc_mouth *mouths;
     tc_glyph *glyphs;
     float spacing;
     uint16_t atlas_w, atlas_h;

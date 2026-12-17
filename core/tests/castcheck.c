@@ -705,8 +705,9 @@ static void taken_stays_taken(const char *dir) {
     snprintf(carry->level, sizeof(carry->level), "totalski");
     carry->has_progress = 1;
     carry->lives = c->globals.lives;
-    carry->powers = c->globals.powers;
-    memcpy(carry->values, c->globals.values, sizeof(carry->values));
+    carry->story.edition = (uint8_t)(c->level->edition + 1);
+    carry->story.powers = c->globals.powers;
+    memcpy(carry->story.values, c->globals.values, sizeof(carry->story.values));
     tc_cast_level_save(c);
     tc_viewer_free(&v); free(ai); tc_level_free(&lv);
     if (!taken || !other) { free(carry); return; }

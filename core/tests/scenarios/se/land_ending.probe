@@ -1,0 +1,3 @@
+# Land's end: Grogh's scene, Cinematique 2, and the outro with its credits' pictures.
+Land power 0x3ff  run 4  place -94.49 24.27 -11  run 150
+expect DS3_CoCo b 0 65535 the_outro_plays

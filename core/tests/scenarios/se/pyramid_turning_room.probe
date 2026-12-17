@@ -1,0 +1,16 @@
+# The pyramid's turning room: its target shot with the blowpipe holds Ed, turns the room over and drops the water,
+# and the room is still over after a visit to sud0 (the water is not: its -25 undoes what the statue raised before,
+# which is skipped here; the exe saves no heights).
+pyramide power 0x3ff  value 0 50  run 1  at GUN_Gun_CibleDeLaStatue 0 -8 0  run 2
+tap action  run 1.5  firstperson  sight GUN_Gun_CibleDeLaStatue 0 -.5 1.3  run 1  hold shoot  frames 3  release shoot  run 3
+expect GUN_Gun_CibleDeLaStatue b 3 3 hit
+expect ed r 110 200 he_is_held
+run 8
+expect GUN_Gun_CibleDeLaStatue b 2 2 the_room_has_turned
+expect ed r 109 109 he_is_free
+expect ed sector32 179 181 over
+expect ed water1 -25.1 -24.9 and_the_water_lower
+portal 2  run 20
+portal 5  run 20
+expect Gun_GrilleBambou active 1 1 back_in_the_pyramid
+expect ed sector32 179 181 still_over

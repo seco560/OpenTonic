@@ -15,7 +15,11 @@ from . import ai
 # Script nodes, by retail's numbers (ai.se_translate): Operator_Dot(perso, member), the MainActor keyword, If and Then ...
 DOT, MAIN_ACTOR, IF, THEN = 12, 5, 0, 1
 COND, OR, NOT, IN_BEHAVIOUR = 1, 1, 2, 56
-PROC, FORCE_BEHAVIOUR = 4, 237
+PROC, FORCE_BEHAVIOUR, FORCE_REFLEX = 4, 237, 238
+CHANGE_MAP_AT = 29  # Proc_ChangeMapAtPosition: the SE's is (level, place, camera place); retail's has a number, unused, before
+                    # the places. Of the functions both games' scripts call, the one whose arguments' places differ (35
+                    # and 37, ResetSpeed / ResetOrientation, take none in the SE: nothing reads as 0, which is the reset)
+INTEGER = 12
 BEHAVIOUR = 32  # a node's type: its ref names one
 
 # SE behaviour or reflex -> retail's. Not here = no counterpart: a force of it is left out (Reader.left_out).
@@ -23,12 +27,14 @@ BEHAVIOURS = {
     'B0': 'B0',      # back to play
     'B3': 'B90',     # in the air, steering (with R2, as retail's bounces)
     'B4': 'B1',      # hurt: one hit point off, thrown up
+    'B5': 'B15',     # no script of his own: held (pyramide's target, with R4, while its room turns)
     'B16': 'B11',    # the popcorn machine: to the target's place, Super Ed
-    'B17': 'B93',    # Super Ed standing
+    'B17': 'B93',    # Super Ed
     'B18': 'B12',    # Super Ed bends the bars of the target
     'B20': 'B14',    # dies
     'B21': 'B15',    # held: standing, no control (with R4)
-    'B34': 'B22',    # Super Ed waiting (InBehaviour)
+    'B34': 'B93',    # Super Ed standing, what the bars ask (InBehaviour). Not B22, its nearest script: nothing takes retail
+                     # Ed there, and retail's own bars ask for his mode, 100 and up, instead
     'B54': 'B28',    # takes aim (first person)
     'B55': 'B29',    # aiming
     'B57': 'B31',    # becomes the chameleon's target, with its power
@@ -52,7 +58,10 @@ BEHAVIOURS = {
     'R4': 'R4',      # none: nothing hurts or moves him
 }
 # B59 is retail's B32, not its neighbour B30 (a jump): both put the mode back to 0 and play the way out of aim.
-# Left out on purpose: B52 / R24 (skiing: the mode zones switch to the skier, se.mode_zones), B5 (the second half of B4), B58 (puts the target in the inventory: PROC 142 does it here).
+# Left out on purpose: B52 / R24 (skiing: the mode zones switch to the skier, se.mode_zones), B58 (puts the target in the inventory: PROC 142 does it here).
+
+# A behaviour asked about (InBehaviour) that is not the one to force: retail has Super Ed's steps apart from his stand.
+TESTED = {'B17': 'B95'}  # marmite's Fin_SuperEd, met on the way through: his time is up
 
 # SE B96 is one rule over its own clock: forced again while he falls, it goes on. Retail's B60 is a schedule that starts
 # over (its clock too), then goes through the others here until he is put back: so it is forced only outside them
@@ -100,6 +109,11 @@ BUTTONS = {
 INVENTORY = {'gen_ruche_j': (0, 20), 'gen_abeille': (0, 1), 'doc_domino': (1, 1), 'doc_elicon': (2, 1),
              'doc_kyou': (3, 1), 'doc_pig': (4, 1), 'doc_plum': (5, 1), 'doc_ressor': (6, 1)}
 
+# SE B21 (held) leaves his reflex alone, so many scripts let him go with B0 only (29 places: cavedoc's BEN_Breizh, Land's
+# entrance). Retail's B15 takes him to its R31, then R37, which only R0 ends (and in R37, off the ground, he is held again
+# for good: B102): a force of B0 with no reflex beside it takes R0 with it.
+RELEASE = ('B0', 'R0')
+
 # What retail Ed's scripts generate, by instance name: the SE has the same templates (its bee, its splash).
 GENERATED = ('LOL_Actor1', 'DS3_Actor1')
 
@@ -141,7 +155,10 @@ class Reader:
         self.left_out = collections.Counter()
         self._names = ai.AI(d, self.ed).beh_names
         self.falls = {loc for loc, name in self._names.items() if name == FALLING[0]}
+        by_name = {name: loc for loc, name in self._names.items()}
+        self.release, self.play_reflex = (by_name[name] for name in RELEASE)
         self.behaviours = {('retail Ed', k): k for k in FALLING[1]}  # what _once names
+        self.behaviours |= {('retail Ed', int(name[1:])): int(name[1:]) for name in TESTED.values()}
         self.behaviours |= {loc: int(BEHAVIOURS[name][1:]) | (0x10000 if name[0] == 'R' else 0)
                            for loc, name in self._names.items() if name in BEHAVIOURS}
 
@@ -160,10 +177,11 @@ class Reader:
 
     def translate(self, a):
         """Rewrites, in place, the dsgvars of Ed a perso's scripts name, the values they give or compare his mode to, and
-        his fall (FALLING)."""
+        his fall (FALLING), his release (RELEASE)."""
         for b in a.behaviours:
             for script in b.scripts + ([b.schedule] if b.schedule else []):
                 self._walk(a, script)
+                self._release(script)
                 self._once(script)
 
     def _once(self, statements):
@@ -183,6 +201,21 @@ class Reader:
             _set_depth(guard, depth)
             statements[i:i + 1] = guard
 
+    def _release(self, statements):
+        """R0 after each force of Ed's B0 that has no force of a reflex of his beside it."""
+        forces = [n for n in statements if n.type == PROC and n.param in (FORCE_BEHAVIOUR, FORCE_REFLEX)
+                  and len(n.children) == 2 and self._is_ed(n.children[0])]
+        alone = not any(n.param == FORCE_REFLEX for n in forces)
+        for i in reversed(range(len(statements))):
+            n = statements[i]
+            self._release(n.children)
+            if alone and n.param == FORCE_BEHAVIOUR and any(n is f for f in forces) and n.children[1].ref == self.release:
+                who, to = n.children
+                reflex = ai.Node(PROC, FORCE_REFLEX, 0, children=[
+                    ai.Node(who.type, who.param, 0, who.ref), ai.Node(to.type, to.param, 0, self.play_reflex)])
+                _set_depth([reflex], n.depth)
+                statements.insert(i + 1, reflex)
+
     def _is_ed(self, n):
         return (n.type == 24 and n.ref == self.ed) or (n.type == 0 and n.param == MAIN_ACTOR)
 
@@ -195,10 +228,14 @@ class Reader:
 
     def _walk(self, a, nodes):
         for n in nodes:
+            if n.type == PROC and n.param == CHANGE_MAP_AT and len(n.children) == 3:
+                n.children.insert(1, ai.Node(INTEGER, 0, n.depth + 1))
             if any(m is not None and m.param == MODE for m in map(self._dsgvar, n.children)):
                 for value in n.children:  # its siblings: Equal(Ed.mode, 4), Assign(Ed.mode, 4)
                     if value.type == 12:
                         value.param = MODES.get(value.param, value.param)
+            if n.type == COND and n.param == IN_BEHAVIOUR and self._names.get(n.children[1].ref) in TESTED:
+                n.children[1].ref = ('retail Ed', int(TESTED[self._names[n.children[1].ref]][1:]))
             if n.type == 32 and n.ref in self._names and n.ref not in self.behaviours:
                 self.left_out[self._names[n.ref]] += 1
             member = self._dsgvar(n)

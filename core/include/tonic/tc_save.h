@@ -43,7 +43,8 @@ bool tc_save_read_info(const void *data, size_t size, tc_save_info *out);
  * before making the level's viewer with out->carry. */
 tc_result tc_save_read(const void *data, size_t size, tc_save_game *out);
 /* A new game (the main menu's NEW GAME), as a carry for its first level's viewer: the level, the progress of a new game
- * (GAM_00419290: no powers, save value 0 = 0, 1-6 = -1, the rest 0; three lives), nothing else; the level-saved table
+ * (GAM_00419290: no powers, save value 0 = 0, 1-6 = -1, the rest 0; three lives), nothing else (its story is that of the
+ * level's own edition, whichever it is: story.edition 0, tc_game_arrive); the level-saved table
  * is cleared too (tc_cast_level_saves_clear). Recorded with the run, as any carry. */
 void tc_save_start_new_game(tc_viewer_carry *out, const char *level);
 /* The games LOAD GAME and DELETE GAME list (tc_menu_set_games), from their infos, in the order given. */

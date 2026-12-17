@@ -81,6 +81,7 @@ bool tc_viewer_hud(tc_viewer *v, float aspect, tc_view_hud *out) {
      * the original's does (2026-11-19: game_menu_hud in tc_viewer.c slides it in). */
     if ((v->paused || v->inspecting) && !v->game_menu) return false;
     g = p->has_cast ? &p->cast.globals : NULL;
+    if (g && g->hud_off) return false;
     for (k = 0; g && k < TC_AI_HUD_SLOTS; k++) { /* a boss's life bar: its perso's hit points (GAM_00418d70) */
         const tc_ai_hud_slot *s = &g->hud[k];
         int32_t hp = 0, top = 0;

@@ -1,0 +1,8 @@
+# Doc's cave: its robot beaten (its hit points and its last behaviour set here, not fought) gives the stick's power, the
+# stick works the lever, and Doc, out of his cage, talks and takes Ed back to sud0's barge.
+cavedoc run 1  hp BEM_RobotTheEnd 0  force BEM_RobotTheEnd 6  at BEM_RobotTheEnd 0 0 0.6  run 6
+at BEM_DeclenchePorteFinDoc 0 1.5 1  run 1.5  face BEM_DeclenchePorteFinDoc  run 0.2  tap action  run 2
+hold left  run 3  release left  tap action  run 60
+expect ed b 87 87 back_on_sud0_and_free
+near IVP_le_doc_barge1 6  run 2
+expect IVP_le_doc_barge1 active 1 1 doc_is_on_his_barge

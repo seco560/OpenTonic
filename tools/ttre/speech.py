@@ -16,8 +16,14 @@ SPCH: u32 n_dialogues, u32 n_glyphs, f32 glyph spacing, u16 atlas width, u16 atl
                       u8 channels[10], u16 text bytes, u16 n_events, u32 window[4] (top, bottom, left, right: percent),
                       frames x 3 phoneme bytes, the text (the game's 8-bit codes), n_events x { u32 frame, u32 state } }
 Scripts name a dialogue by its 1-based index here.
+
+A dialogue flagged 8 (ROLL) is the credits.
+
+The Special Edition's (SpecialTable; docs/SE.md "Speech"): the same two files, plain, in the level's ENGLISH folder, a
+shorter record and no text at all. Its lines are flagged 4 (PERSO_LINE): they belong to the perso that says them.
 """
 import glob
+import math
 import os
 import re
 import struct
@@ -31,6 +37,10 @@ VOICE_SOUND = 8192  # the core's events for the voices: VOICE_SOUND + rank (voic
 FONT = b'FontLips\0'
 ATLAS = 'MotorTxt/typo2DCnz.tga'
 PANEL = 'MotorTxt/LipSync.tga'
+ROLL = 8  # the credits (credits_text; core tc_level.c DIALOGUE_ROLL): they roll by, nobody's line
+PERSO_LINE = 4  # a dialogue's flag: the Special Edition's, its speaker's own (core tc_level.c DIALOGUE_PERSO_LINE)
+SE_TEXTS = 'files/sources/se/GAMEDATA/TEXTS'
+SE_LEVELS = 'files/sources/se/GAMEDATA/WORLD/LEVELS'
 
 
 def _cstr(b):
@@ -78,9 +88,40 @@ def read_bls(path):
     return out
 
 
-def read_lsy(path):
+def read_special_bls(path):
+    """The dialogue objects of a Special Edition .BLS (plain; read by MAID3DVR.EXE FUN_004a68a0): the records, then their
+    number in the last u32. A record: char name[255], i32 frames, rate, sound (the event's id: bank << 16 | index),
+    u8 channels[10], u8 n_channels, i32 ? (0), n_lines, has_lines, n_events, has_events, frames x 3 u32 (a phoneme byte
+    each), then the lines' 4 i32 and the events' { frame, state } when there are any (no shipped file has either)."""
+    d = open(path, 'rb').read()
+    o, out = 0, []
+    for _ in range(struct.unpack_from('<I', d, len(d) - 4)[0]):
+        e = {'name': _cstr(d[o:o + 255]), 'lines': [], 'window': None, 'text': 0, 'voice': 1}
+        e['frames'], e['rate'], e['sound'] = struct.unpack_from('<3i', d, o + 255)
+        e['channels'] = list(d[o + 267:o + 267 + d[o + 277]])
+        _, n_lines, has_lines, n_events, has_events = struct.unpack_from('<5i', d, o + 278)
+        o += 298
+        e['phonemes'] = d[o:o + 12 * e['frames']:4]
+        o += 12 * e['frames'] + (16 * n_lines if has_lines else 0)
+        e['events'] = [struct.unpack_from('<2i', d, o + 8 * k) for k in range(n_events if has_events else 0)]
+        o += 8 * len(e['events'])
+        out.append(e)
+    if o != len(d) - 4:
+        raise ValueError(f'{path}: read {o} of {len(d) - 4} bytes')
+    return out
+
+
+def special_files(level, levels_dir=SE_LEVELS):
+    """(.BLS, .LSY) of a Special Edition level that has lines, else None."""
+    found = [sna.find_file(f'{levels_dir}/{level}/ENGLISH/{level}.{kind}') for kind in ('BLS', 'LSY')]
+    return found if all(p and os.path.exists(p) for p in found) else None
+
+
+def read_lsy(path, plain=False):
     """{address of the reference: dialogue name} of a .lsy."""
-    d = bytes(sna.decrypt(open(path, 'rb').read()))
+    d = open(path, 'rb').read()
+    if not plain:
+        d = bytes(sna.decrypt(d))
     return {struct.unpack_from('<I', d, i + 255)[0]: _cstr(d[i:i + 255]) for i in range(0, len(d) - 258, 259)}
 
 
@@ -290,12 +331,166 @@ class Table:
             v = voice_of(e)
             voice = table[v[:2]][0] if v and v[:2] in table else 0xFFFF
             text = texts.get(e['lines'][0].upper(), b'') if e['lines'] and e['text'] else b''
-            ch = (e['channels'] + [0] * 10)[:10]
-            out.append(struct.pack('<HHHBB10BHH4I', e['frames'], e['rate'], voice,
-                                   (1 if text else 0) | (2 if voice != 0xFFFF else 0), len(e['channels']), *ch, len(text),
-                                   len(e['events']), *(e['window'] or (75, 95, 5, 95))))
-            out.append(e['phonemes'])
-            out.append(text)
-            for f, s in e['events']:
-                out.append(struct.pack('<II', f, s))
+            out.append(_record(e, voice, text))
         return b''.join(out)
+
+
+def _record(e, voice, text, flags=0):
+    """A dialogue as the SPCH chunk has it."""
+    ch = (e['channels'] + [0] * 10)[:10]
+    flags |= (1 if text else 0) | (2 if voice != 0xFFFF else 0)
+    return (struct.pack('<HHHBB10BHH4I', e['frames'], e['rate'], voice, flags, len(e['channels']), *ch, len(text),
+                        len(e['events']), *(e['window'] or (75, 95, 5, 95)))
+            + e['phonemes'] + text + b''.join(struct.pack('<II', f, s) for f, s in e['events']))
+
+
+NO_PHONEME = 0xC  # a frame's first phoneme byte: the mouth stays the animation's
+HIDDEN = (0xFF, 0xFF, 0xFF)  # an object's phoneme bytes: not a mouth
+
+
+def mouth_objects(d, perso):
+    """{object: its three phoneme bytes} of a perso's object list: the entries a line's mouth picks from (the entry's
+    u16 +0xC not 0xFFFF; its bytes +0xE, +0xF, +0x10), without those no phoneme is near (HIDDEN)."""
+    from . import cast
+    ol = cast.object_list(d, perso)
+    ents, (n,) = d.lv.ptr(ol, 0xC), d.un('H', ol, 0x14)
+    rows = ((k, d.un('H3B', ents, 0x14 * k + 0xC), d.lv.ptr(ents, 0x14 * k + 4)) for k in range(n if ents else 0))
+    return {k: tuple(r[1:]) for k, r, drawn in rows if drawn and r[0] != 0xFFFF and tuple(r[1:]) != HIDDEN}
+
+
+def speaking_channel(d, a):
+    """The channel (its number in the animations' records) a perso's lines move, None when it says nothing."""
+    lines = [d.speech().dialogues[k - 1] for n in a.nodes() if n.type == 21 for k in [d.speech().at(n.loc)] if k]
+    return next((e['channels'][0] for e in lines if e['channels']), None)
+
+
+def swapped_objects(a):
+    """The objects a perso's scripts swap (PROC 100 Proc_SwapLinkTableObjects: what its barge Doc holds)."""
+    return {c.param for n in a.nodes() if n.type == 4 and n.param == 100 for c in n.children}
+
+
+def special_objects(d, a):
+    """The objects only a Special Edition perso's lines and swaps show (cast.load_cast_objects loads the animations')."""
+    if speaking_channel(d, a) is None:
+        return swapped_objects(a)
+    return swapped_objects(a) | set(mouth_objects(d, a.perso))
+
+
+def mouths_chunk(d, cast_list, ids):
+    """The MTHS chunk: the cast persos whose lines move their mouth (the Special Edition's; docs/SE.md "Speech"). None
+    without any. u16 n, u16 0, n x { u16 perso id, u16 n_objects, u16 n_anims, u16 0, n_objects x { u16 object,
+    u8 phoneme[3], u8 0 }, n_anims x u8 the mouth's channel in that animation of its family's (cast.family_anims' order;
+    0xFF none) }."""
+    from . import cast
+    out = []
+    for loc, _, a in cast_list:
+        channel = speaking_channel(d, a)
+        objects = mouth_objects(d, loc) if channel is not None else {}
+        if not objects:
+            continue
+        keys, anims = cast.family_anims(d, a.states)
+        at = [d.se_channel(d.lv.ptr(a.states[k], 0xC), channel) for k in sorted(anims)]
+        out.append(struct.pack('<4H', ids[loc], len(objects), len(at), 0)
+                   + b''.join(struct.pack('<H4B', o, *p, 0) for o, p in sorted(objects.items()))
+                   + bytes(0xFF if c is None else c for c in at))
+    return struct.pack('<2H', len(out), 0) + b''.join(out) if out else None
+
+
+# The Special Edition's end credits (docs/SE.md "Credits"): (title, [(heading, [NAM2 groups])]) by the string names of
+# CDTSTD.TXT (CDT2_...) and CDTNME.TXT (NAM2_<group>_...). Port choice: the menu that laid them out (CREDITS.MNU) is not on
+# the disc. The order is CDTNME.TXT's, the headings are those its comments name; headings no comment ties to a name (who
+# wrote the music, who the voices' director was) are left out rather than guessed.
+CREDITS = [('PROJECT', [(None, ['PM'])]),
+           ('CONCEPT', [(None, ['OC']), ('DESIGNER', ['LD'])]),
+           ('PROGRAM', [('PROGMNG', ['GP']), ('LEADPROG', ['LP']), ('AIPROG', ['AI']), ('CAMPROG', ['CA']), ('3DPROG', ['3D']),
+                        ('EDIT', ['ET']), ('ANIMPG', ['AT']), ('DATAMNG', ['DM']), ('ADDTOOL', ['AP']), ('SPTNKPG', ['ST'])]),
+           ('3DART', [('3DPARIS', ['3DP']), ('3DMONT', ['3DM'])]),
+           ('ANIM', [('ANIMP', ['ANP']), ('ANIMM', ['AM'])]),
+           ('MUSSND', [(None, ['MS']), ('PSTPRD', ['PP']), ('SNDPRG', ['SP'])]),
+           ('INTGRP', [(None, ['IG'])])]
+
+
+PARADE = 163  # seconds from the credits' start to the last character's exit (its script's states, run): the roll's length
+
+
+def credits_text(texts_dir=SE_TEXTS):
+    """The credits, '^' between lines, in the game's 8-bit codes; None without the disc's texts."""
+    new_string = re.compile(rb'^\s*NewString\("([^"]*)","([^"]*)"', re.M)
+    found = {}
+    for name in ('CDTSTD.TXT', 'CDTNME.TXT'):
+        path = sna.find_file(f'{texts_dir}/{name}')
+        if not os.path.exists(path):
+            return None
+        found.update(new_string.findall(open(path, 'rb').read()))
+
+    def heading(key):
+        return found[b'CDT2_' + key.encode()]
+
+    def names(groups):
+        """A group's names once each: the menu gave some a second line of their own (SEHA2, STBE2)."""
+        prefixes = tuple(f'NAM2_{g}_'.encode() for g in groups)
+        return list(dict.fromkeys(v for k, v in found.items() if k.startswith(prefixes)))
+    lines = []
+    for title, parts in CREDITS:
+        lines += [b'- ' + heading(title).upper().replace(b'^', b' ') + b' -', b'']
+        for head, groups in parts:
+            if head:
+                lines += [heading(head), b'']
+            lines += names(groups) + [b'', b'']
+        lines += [b'']
+    return b'^'.join(lines).rstrip(b'^')
+
+
+class SpecialTable(Table):
+    """A Special Edition level's dialogues (module docstring): voices only, so the chunk has no font. The outro's has the
+    credits its script asks for, and Retail's font for them: the SE's own is not read."""
+
+    arrival = None  # no hint scenes
+
+    def __init__(self, lv, levels_dir=SE_LEVELS):
+        self.lv = lv
+        files = special_files(lv.name, levels_dir)
+        self.dialogues = read_special_bls(files[0]) if files else []
+        index = {}
+        for k, e in enumerate(self.dialogues):  # a line two references name is in the file twice, the same
+            index.setdefault(e['name'], k + 1)
+        self.refs = {a: index[n] for a, n in read_lsy(files[1], plain=True).items()} if files else {}
+
+    def exits(self):
+        return []
+
+    @staticmethod
+    def credits_chunk():
+        """The outro's SPCH: the credits alone, over the scene without a backdrop."""
+        text = credits_text()
+        donor = f'{LEVELS}/bar/bar.sna'
+        if not text or not os.path.exists(sna.find_file(donor)):
+            return None
+        spacing, glyphs = font(sna.Level(LEVELS, 'bar'))
+        w, h, rgba = _texture(ATLAS)
+        out = [struct.pack('<IIfHH4BI3f', 1, len(glyphs), spacing, w, h, *(0,) * 4, 0, 0, 0, 0), bytes(rgba)]
+        out += [struct.pack('<HH9f', g[0], 0, *g[1:]) for g in glyphs]
+        e = dict(channels=[], frames=PARADE, rate=1, events=[], phonemes=bytes(3 * PARADE),
+                 window=(5, 95, 17, 107))  # right of the parade
+        return b''.join(out + [_record(e, 0xFFFF, text, PERSO_LINE | ROLL)])
+
+    def chunk(self):
+        if not self.dialogues:
+            return self.credits_chunk() if self.lv.name.lower() == 'outro' else None
+        from . import se_sound
+        voices = se_sound.events()
+        head = struct.pack('<IIfHH4BI3f', len(self.dialogues), 0, 0, 0, 0, *(0,) * 4, 0, 0, 0, 0)
+        return head + b''.join(_record(self._whole(e), voices.get(e['sound'], 0xFFFF), b'', PERSO_LINE)
+                               for e in self.dialogues)
+
+    @staticmethod
+    def _whole(e):
+        """The dialogue, as long as its voice. Port: the original ends a line with its frames or its voice, whichever
+        comes first, and most of the frames end sooner than the English voice (do35: 0.7 s of 11.5). The mouth rests
+        where there are no frames."""
+        from . import se_sound
+        seconds = se_sound.voice_seconds(e['sound'])
+        if not seconds or not e['rate']:
+            return e
+        n = math.ceil(seconds * e['rate'])
+        return e | dict(frames=n, phonemes=(e['phonemes'] + bytes((NO_PHONEME, 0, 0)) * n)[:3 * n])
