@@ -1,0 +1,7 @@
+# sud0's lift to Doc's cave (ZOR_LaDalle; docs/SE.md "Sectors" and "Zones and the retail Ed"): walked on from the east, it
+# starts (its zone sits for the SE Ed's resting height), takes Ed down with it (no still copy of it in the world holds him
+# up, no column of light walls him in) and he walks off it down to the cave's door.
+sud0 run 2  place -133 24.6 -2.8  run 1  walk -139.64 24.63 3
+expect ZOR_LaDalle b 1 1 the_lift_starts
+run 4  expect ed z -6.8 -6.6 ed_rides_it_down
+walk -166 28 6  expect ed z -15.2 -14.9 he_walks_off_to_the_cave_door

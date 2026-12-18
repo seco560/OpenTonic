@@ -78,10 +78,8 @@ typedef struct tc_cast_actor {
     int32_t generated;           /* its generated object waiting for the launch (the perso's +0x30 link, META 11): an
                                     actor index, -1 none */
     tc_vec3 rot_prev;
-    bool posed;                  /* its channels have been posed once: a step ended with its mechanics or animation on. The
-                                    exe poses them (GAM_PlayAnim_00415500 -> GAM_00416ee0) only then; a perso whose first
-                                    script turns both off (SetActivity(0, 0, ..): carota's carrots, buried until they come
-                                    out) was never posed, so not drawn (tc_cast_drawn) */
+    bool posed;                  /* its channels have been posed once: a step ended with its mechanics or animation on.
+                                    Until then, with both off, it shows its state's last frame (tc_cast_at_rest) */
     bool talking;                /* TC_CAST_TALK: the main actor spoke to it: its scripts run */
     /* Its physics as the shared mechanics see it (tc_mec_perso: the card types Ed's code brought, 1 2 5 8 11), made at
      * their first step; position, heading and velocity are the AI's and dyn's, copied in and out round the step. The main
@@ -93,6 +91,15 @@ typedef struct tc_cast_actor {
     /* What steps it in the walk instead of its scripts (tc_brain.h): the main character's actor's is his driver (tc_main.c,
      * through tc_cast_attach_main); ops NULL: its own scripts, as every other actor's. */
     tc_brain brain;
+    /* Its own light (tc_level.perso_lights), NULL none; a pulsing one's far and step now (the MSLight's, 0x434890).
+     * light_joined: its scripts have run once. The exe puts the light on its sector's list from the perso's own update
+     * (0x4278a0 -> 0x426e00), so a perso that has never run lights nothing, whatever the snapshot's state (Land's storm
+     * persos are on there and asleep until Ed comes near: their first tick turns them off). */
+    const tc_perso_light *light;
+    float light_far, light_step;
+    bool light_joined;
+    bool light_on;               /* the GLI light's state, from the level's, then as its scripts set it */
+    float light_color[4];
 } tc_cast_actor;
 
 
@@ -256,8 +263,15 @@ const tc_mat34 *tc_cast_sector_matrix(const tc_cast *c, uint16_t sector);
 const tc_cast_actor *tc_cast_actor_of(const tc_cast *c, uint32_t prso);
 /* How to draw an actor, t (0..1) into the time since the last tick: its world matrix and its state animation with the
  * sample. false: not drawn (inactive, or no animation). */
-/* Whether the actor is drawn at all: not while it has never been posed and its mechanics and animation are both off. */
-bool tc_cast_drawn(const tc_cast_actor *a);
+/* Actor a's own light now (the Special Edition's perso lights; docs/SE.md "Perso lights"), t as tc_cast_pose's: false
+ * when it has none, it is off, its scripts have not run yet (light_joined) or the perso is out of the world. Its place: the perso's, plus its offset turned with it;
+ * a parallel one shines along the perso's own third axis (the light's matrix is the perso's). */
+bool tc_cast_light(const tc_cast *c, const tc_cast_actor *a, float t, tc_light *out);
+/* Whether the actor shows its state's last frame: never posed, its mechanics and animation both off. The exe's perso frame
+ * then plays that frame (GAM_00428070 -> GAM_00417810 -> GAM_PlayAnim_00415500 at n_frames - 1): carota's carrots,
+ * whose first script turns both off, show their state 0's end (buried); a one-frame arch its one frame
+ * (docs/ENGINE.md "Never posed"). tc_cast_pose. */
+bool tc_cast_at_rest(const tc_cast_actor *a);
 bool tc_cast_pose(const tc_cast *c, const tc_cast_actor *a, float t, tc_mat34 *world, const tc_cast_anim **anim,
                   tc_sample *s);
 /* The object the actor shows on channel ch at the sample: its animation's, but for what its scripts swapped (PROC 100) and

@@ -1,0 +1,5 @@
+# Land's perso lights (docs/SE.md "Perso lights"): the storm's flash, on in the snapshot, stays dark until its script has
+# run (and turns it off); the torch near Ed burns with its own far (it flickers: off one tick in four, by its script).
+Land power 0x3ff run 6 at POC_Actor3 0 0 2 frames 1 expect POC_Actor3 lit 0 0 the_storm_is_dark_before_its_script
+     run 1 at POC_Torche01 3 0 0 run 3.23 expect POC_Torche01 lightfar 15 15 the_torch_burns
+     expect POC_Torche01 lit 1 1 and_lights_the_frame

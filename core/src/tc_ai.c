@@ -1121,13 +1121,19 @@ static bool zdd_holds(const tc_ai_perso *q, int32_t k, tc_vec3 x) {
     return false;
 }
 
+/* The point q's zone tests take for perso who, standing at at: the main actor's origin main_zone_rise higher (tc_ai.h). */
+static tc_vec3 zone_point(const tc_ai_perso *q, const tc_ai_perso *who, tc_vec3 at) {
+    if (who && who->main_actor == 0) at.z += q->main_zone_rise;
+    return at;
+}
+
 /* PROC 80 (00489a70, GAM_ZdxStuff_00420420): the live persos, but q itself, whose origin is in q's ZDD zone k. */
 static uint32_t zdd_collect(tc_ai_perso *q, int32_t k, int32_t *ids, uint32_t cap) {
     tc_ai_perso *o;
     uint32_t n = 0, j;
     if (!q->each || k < 0) return 0;
     for (j = 0; n < cap && (o = q->each(q->find_user, j)) != NULL; j++)
-        if (o != q && zdd_holds(q, k, o->position)) ids[n++] = o->self_id;
+        if (o != q && zdd_holds(q, k, zone_point(q, o, o->position))) ids[n++] = o->self_id;
     return n;
 }
 
@@ -1673,7 +1679,7 @@ static bool condition(run *r, uint32_t i) {
         const tc_ai_perso *za = a.type == V_PERSO ? (a.i == 0 ? p : live(p, a.i)) : NULL;
         if (!za || !za->zones_of) { if (c13) unknown(r, i); return false; }
         if (b.type != V_PERSO || b.i < 0) return false;
-        return zdd_holds(za, k, b.i == 0 ? p->position : perso_position(p, b.i));
+        return zdd_holds(za, k, zone_point(za, b.i == 0 ? p : live(p, b.i), b.i == 0 ? p->position : perso_position(p, b.i)));
     } /* FUN_00498bb0: the main actor within d */
     case 57: return can_change_state(p, arg_param(r, i, 0));
     case 58: return p->wanted_state == arg_param(r, i, 0);
@@ -1798,6 +1804,12 @@ static value function(run *r, uint32_t i) {
         return v_float(which != 0 && g->has_cam_now ? g->cam_now[k] : defaults[k]);
     }
     case 75: return v_int(camera_arg(r, i, 1)->mode); /* Function_Camera_GetState(viewport, camera) */
+    case 110: case 111: { /* Func_ColorRGBA / Func_ColorRGB (0x4d0bd0 -> 0x4d0e80): a colour, a channel a byte (0..100
+                           * meant), packed r | g << 8 | b << 16 | a << 24; RGB's alpha 0 */
+        uint32_t packed = 0, k, n = N(r, i)->param == 110 ? 4 : 3;
+        for (k = 0; k < n; k++) packed |= (uint32_t)(uint8_t)as_int(arg(r, i, (int)k)) << (8 * k);
+        return v_int((int32_t)packed);
+    }
     case 0: { /* GetPosition: of OP 24's perso */
         value who = arg(r, i, 0);
         return v_vec(perso_position(p, who.type == V_PERSO ? who.i : r->ctx));
@@ -2610,6 +2622,13 @@ static uint32_t procedure(run *r, uint32_t i) {
         return 0;
     }
     case 100: swap_objects(p, (uint16_t)as_int(arg(r, i, 0)), (uint16_t)as_int(arg(r, i, 1))); return 0; /* SwapLinkTableObjects */
+    case 126: case 127: p->light_state = c == 126; return 0; /* Proc_PersoLightOn / Off (0x4d3b90 -> 0x434360) */
+    case 128: { /* Proc_SetPersoLightColor(colour): the packed channels, each / 100, at most 1 (0x4c94c0) */
+        uint32_t packed = (uint32_t)as_int(arg(r, i, 0)), k;
+        for (k = 0; k < 4; k++) p->light_color[k] = fminf(1, (float)((packed >> (8 * k)) & 0xFF) * 0.01f);
+        p->light_colored = true;
+        return 0;
+    }
     case 109: case 116: case 117: { /* PROC_109Etc_0048a260, PROC_116Etc_0048a410: a sector moved over time (the host's) */
         tc_ai_globals *g = p->globals ? p->globals : &p->own_globals;
         value sec = arg(r, i, 0);
@@ -3356,6 +3375,7 @@ tc_result tc_ai_init(tc_ai_perso *p, const tc_ai_model *m) {
     p->radius2 = -1;
     p->transparency = 255;
     p->change_level = p->change_place = p->change_camera_place = -1;
+    p->light_state = -1;
     p->g_flags = 0x20;
     p->g_armed = 1;
     p->launch_channel = -1;

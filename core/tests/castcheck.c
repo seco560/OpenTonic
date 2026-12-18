@@ -272,8 +272,9 @@ static void level(const char *dir, const char *name) {
             uint32_t ticks_before = c->main->time_ms;
             frame(&v);
             if (c->awake > most_awake) most_awake = c->awake;
-            if (c->main->time_ms != ticks_before) /* a tick ran: count its raw sounds once */
-                for (i = 0; i < c->count && i < 2048; i++) raw[i] += c->actors[i].ai->sound_count;
+            if (c->main->time_ms != ticks_before) /* a tick ran: count its raw sounds once (an actor whose AI did not run
+                                                    * keeps its last step's list: not sounds of this tick) */
+                for (i = 0; i < c->count && i < 2048; i++) raw[i] += c->actors[i].thought ? c->actors[i].ai->sound_count : 0;
         }
         frame_ms = (double)(clock() - t0) * 1000 / CLOCKS_PER_SEC / 600;
         for (i = 0; i < c->count && i < 2048; i++) {

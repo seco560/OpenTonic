@@ -84,6 +84,7 @@ typedef struct tc_ai_other { uint16_t id; uint8_t role; tc_ai_dsg_def dsg; } tc_
 
 #define TC_AI_NONE16 0xFFFFu
 #define TC_AI_REMOVAL_MS 3000u
+#define TC_AI_SE_ZONE_RISE 0.02f /* tc_ai_perso.main_zone_rise on Special Edition levels */
 /* A procedure of the port's own (tools/ttre/cast.py PORT_FREEZE): a RemovePerso under a story check, rewritten: the target
  * stays as a prop (frozen). */
 #define TC_AI_PROC_FREEZE 0x8101u
@@ -577,6 +578,13 @@ struct tc_ai_perso {
     bool particle_on;
     uint32_t particle_serial;
     uint64_t hidden_channels;    /* PROC_120 / PROC_121, bit = channel */
+    /* Its own light (the Special Edition's MSLight, tc_level.perso_lights; MAID3DVR.EXE 0x4d3b90), asked of the host
+     * (the cast keeps the light, tc_cast_actor): PROC 126 / 127 Proc_PersoLightOn / Off its state (the GLI light's +0,
+     * 0x434360; light_state -1 none asked), PROC 128 Proc_SetPersoLightColor its colour (Func_ColorRGB's channels 0..100,
+     * / 100 and at most 1: 0x4c94c0). The host clears them when it takes them. */
+    int8_t light_state;
+    bool light_colored;
+    float light_color[4];
     /* PROC 100 Proc_SwapLinkTableObjects(a, b): two entries of its object list trade places. Object [k][0] shows as [k][1] */
     uint16_t swapped[TC_AI_MAX_SWAPPED][2];
     uint8_t swapped_count;
@@ -653,6 +661,11 @@ struct tc_ai_perso {
     int32_t forced_by;           /* diagnostics: the id of the perso whose PROC 237 / 238 last set this one's behaviour */
     const tc_cast_entry *zones_of; /* host-fed (the cast): its ZDD zones for COND 13 (NULL: not modelled) */
     bool zones_follow;           /* ... in its live axes (position, heading: the main actor), not zones_of->zone_inverse */
+    /* Port (host-set: the cast, Special Edition levels; docs/SE.md "Zones and the retail Ed"): its zone tests (COND 13,
+     * 15, PROC 80) take the main actor's origin this much higher. The SE's zones sit for its own Ed's resting height:
+     * sud0's lift ZOR_LaDalle starts when his origin is 8-18 mm above the floor he walks on to it, and the retail Ed's
+     * rests 7 mm above it. 0: as read. */
+    float main_zone_rise;
     /* Port (the cast): PROC 257 / 6 from this perso take another out (or itself) only when the main actor was near
      * the target lately (near_main_ms, host-fed: within the last TC_AI_REMOVAL_MS): the pickups. Otherwise (a story
      * check: Doc already rescued as the port's flags say) the target stays as a prop: frozen, drawn, not thinking. */

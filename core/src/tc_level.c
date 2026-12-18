@@ -109,6 +109,7 @@ void tc_level_free(tc_level *level) {
     for (i = 0; i < level->light_perso_count; i++) tc_free(level->light_persos[i].scripts);
     tc_free(level->light_persos);
     tc_free(level->sound_rolloffs);
+    tc_free(level->perso_lights);
     tc_free(level->particle_sources);
     for (i = 0; level->picks && i < level->pick_count; i++) tc_free(level->picks[i].clips);
     tc_free(level->picks);
@@ -1172,6 +1173,29 @@ tc_result tc_level_load(tc_level *level, const uint8_t *data, size_t size) {
                 level->sectors.sectors[i].sound_muted_count = m;
             } else
                 tc_free(list);
+        }
+        if ((e = chunk_end(r)) != TC_OK) goto fail;
+    }
+
+    if (chunk_need(&cs, "PLGT", r)) { /* optional: the persos' own lights (absent: none; the SE's, se_light.py) */
+        n = rd_u16(r);
+        (void)rd_u16(r);
+        level->perso_lights = (tc_perso_light *)rd_array(r, n, sizeof(tc_perso_light), 52);
+        if (level->perso_lights) level->perso_light_count = n;
+        for (i = 0; i < level->perso_light_count && !r->error; i++) {
+            tc_perso_light *pl = &level->perso_lights[i];
+            pl->perso = rd_u16(r);
+            pl->light.type = rd_u8(r);
+            pl->light.on = rd_u8(r);
+            pl->light.near_range = rd_f32(r);
+            pl->light.far_range = rd_f32(r);
+            for (k = 0; k < 4; k++) pl->light.color[k] = rd_f32(r);
+            pl->offset.x = rd_f32(r), pl->offset.y = rd_f32(r), pl->offset.z = rd_f32(r);
+            pl->pulse = rd_u8(r);
+            (void)rd_u8(r);
+            (void)rd_u16(r);
+            pl->pulse_step = rd_f32(r);
+            pl->pulse_max = rd_f32(r);
         }
         if ((e = chunk_end(r)) != TC_OK) goto fail;
     }

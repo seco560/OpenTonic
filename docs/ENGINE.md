@@ -380,9 +380,13 @@ guards' patrols, Suzy, the mummies, the haricot).
   without a body. Suzy and the skating fridge guards (cock01) are type 12.
   SetPositionFrom (PROC 27, AI_00488010) keeps its contact report (FUN_004a7a2b / FUN_004a82ac set the position and its
   snapshots only), so a grounded one glides on at its height (carota's red carrots, put back into their pen: 2026-12-15).
-- **Never posed, not drawn** (2026-12-15, read): GAM_00428070 with mechanics and animation both off runs only the AI and
-  GAM_00417810 -> GAM_PlayAnim_00415500, which skips GAM_00416ee0 (the channels' world matrices): a perso whose first
-  script line is SetActivity(0, 0, ..) was never posed and shows nothing until it is turned back on. tc_cast_drawn.
+- **Never posed: its state's last frame** (read 2026-12-15, corrected 2026-12-17): GAM_00428070 with mechanics and
+  animation both off runs only the AI and GAM_00417810, which plays the current state at its **last frame**
+  (GAM_PlayAnim_00415500 at n_frames - 1); 00415500 then skips GAM_00416ee0, which only refreshes the parts' world
+  matrices from the perso's (std game +0x2B off, and +0x31 off or the anim's +0x30 null). A perso whose first script
+  turns both off before it was ever posed shows its state's last frame (tc_cast_at_rest): carota's carrots their state
+  0's buried end. The 2026-12-15 reading (not drawn at all) hid sud0's arches and tomatoes and every other such perso.
+  Unread: where the parts sit before their world matrices are first refreshed (the snapshot has no channel list).
 - Measured (a scratch probe: Ed put 4 away from each walker, 4 s): north's guard walks 9, sud0's boxing mushrooms 4-11,
   pyramide's dentures chase (53 in 4 s), cock01's skaters skate 30-54, Totalski's stalactite traps fall and shatter.
   Not yet seen in the app.

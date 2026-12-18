@@ -149,6 +149,28 @@ Port choice until SE's own lookup and collision code is read (`level.LevelData.s
   are high on SE carota, cock01 and north (36-53 %): those maps have big open drops (retail north 49 %).
 - Cost (it has since reached 3.4 %, 20 of 596 rides, on 2026-11-05: over the 2 % limit, not looked into): SE skicheck went from 1.9 % to 2.4 % stopped (over the 2 % limit), mean speed 21.6 -> 19.3: more of the course
   is solid now. The descent from the real start is unchanged, position for position.
+- **Lift shafts (2026-12-17, port):** a sector on no SE collide list whose every collide static lies inside a lift's
+  ground plan (a perso whose state's mechanics card is type 6, MoveLift; its collision at frame 0, +-0.05) stays out of
+  every collide list (`se.perso_shadow_sectors`). Surveyed on all 11 SE levels: only sud0's lift to Doc's cave
+  (`ZOR_LaDalle`) has them: `sctdallefou`, a still copy of the plate (z -3.03..-3.32) inside the lift's top, and
+  `sctray03`, the column of light round the shaft (walls x -142.22..-137.64, z -6.78..-3.32). Made solid by the rule
+  above, the plate held Ed up while the lift sank (the user's playtest: the lift started, Ed stayed), and the column
+  walled him in at the bottom. Rejected, a wider rule (unlisted priority-4 sectors that no perso draws): it drops real
+  floors (the outro stage, pyramide's sctpyram20/35/36, Land's sctfond*, cock01's sctnuee_, Totalski's sctsortie).
+
+## Zones and the retail Ed (2026-12-17)
+
+**Read:** COND 13 (InZone, `Cond_CollidePersoZDDWithPerso` 0x4cd4d0 -> 0x414390 -> 0x413f70 / 0x4126e0) tests the other
+perso's origin inside the perso's ZDD zone k, as retail's GAM_ZoneHolds_00420280 does. SE Ed's foot sphere (ZDM) is
+retail Ed's (r 0.25 at z 0.25), so both rest with the origin on the floor.
+**Measured:** sud0's lift zone (`ZOR_LaDalle` zone 1) has its floor at world z -3.0118; the plate's floor is -3.02..-3.03
+and retail Ed walks it at -3.013..-3.015, 1-3 mm under the zone: the lift never started once the plate's still copy was
+gone (docs above, "Sectors"). Raising him 8-18 mm fires it.
+**Port choice:** on SE levels a zone test takes the main actor's origin 2 cm higher (`TC_AI_SE_ZONE_RISE`,
+`tc_ai_perso.main_zone_rise`, set by the cast; COND 13 / 15 and the zones' collect in tc_ai.c). Retail is untouched (0).
+Unread: where the SE's own Ed rests on that floor (his mechanics may hold him a little higher). Scenario:
+core/tests/scenarios/se/sud0_cave_lift.probe (storycheck-se: the lift starts, Ed rides it to z -6.7, walks off to the cave
+door at -15.1). SE forcecheck is as it was (sud0's 8203 red before and after).
 
 ## Converting with one game or both (2026-11-05)
 
@@ -242,6 +264,33 @@ black). Marmite's have real low radiosity. Both read as intended, but **nothing 
 frames, 4,066,970 draws, no draw with lights of its own. The shaders' retail path has `first = extra = 0`. Shaders.metal compiles
 on the Mac the way the app does it (`MTLDevice.makeLibrary(source:)`, from a small headless program; it rejects the name
 clash an earlier draft had). The GLSL was only type-checked as C++: the Linux install compiles it.
+
+## Perso lights (2026-12-17; **read** from MAID3DVR.EXE unless marked)
+
+Some SE persos carry a light of their own: Land's storm (`POC_Actor3`, a white parallel light, the lightning) and its
+torches, north's gun flash (`ARG_Balle`, 100 ms); seven levels have some (Land, LeCanyon, carota, cock01, marmite,
+north, sud0) (`tools/ttre/se_light.py`).
+- **Read.** The perso's MSLight (perso +0x20) holds the GLI light (+0x2C), an offset in the perso's axes (+4), a pulse
+  (on +1, step +0x20, largest far +0x24) and a beacon (on +0, speed +0x1C, angle +0x28) with direction angles (+0x10).
+  Each frame 0x434890 places the light at the perso and moves the pulse: far += step, and past the largest or below 0 the
+  step turns round. The light joins its sector's light list (0x426e00 -> 0x426e70) from the perso's own update, so **a
+  perso that has not run lights nothing**, whatever its snapshot says. PROC 126 / 127 (SE 100 / 101) switch it on / off,
+  PROC 128 (SE 102) sets its colour from FUNC 110 / 111 (`Func_ColorRGBA` / `RGB`: bytes, 100 = full).
+- **Port.** The exporter writes a PLGT chunk (SE levels only; retail has none and its stamp is unchanged). tc_cast holds
+  each actor's light state (on, colour, far): the scripts' requests are taken from the AI each tick, so restoring the AI
+  after Ed's respawn cannot replay a flash. The pulse moves once a cast tick (the exe: once a frame). The viewer adds a lit
+  actor's light where its sector sees the drawn sector (`perso_lights` in tc_viewer_draw.c), spherical and parallel only;
+  a parallel light shines along the perso's axis as it turns.
+- **Not ported:** the beacon (every SE light has speed 0) and the direction angles (all 0 in the data), so nothing is lost
+  today; hotspot lights.
+- **Checks (headless):** Land's storm stays dark until its script runs, then flashes 0.1 s at a time; the torch near Ed
+  flickers (its script turns it off one tick in four); north's muzzle flash lasts 100 ms. Scenario
+  `core/tests/scenarios/se/land_perso_lights.probe` (storycheck-se); probe has `expect P light|lightfar|lit` and
+  `skipped all`. **Not seen on screen.**
+- **The camera shake (PROC 182, SE `Procedure_Camera_Shake`; read, not ported):** it sets the camera's amplitude (+0x7c)
+  and a second factor (+0x80), flag 0x80 and an axis; 0x4e3780 swings it, each turn -0.9 of the last, and stops under
+  0.001. Land's thunder calls it with 0.0003, 0.003: a lift of 0.3 % of the camera's distance for one frame (about 2 cm),
+  not worth a port.
 
 ## Animation (read 2026-11-05)
 
@@ -613,9 +662,9 @@ scripts, open".
   stick, one bee. The armoured kind (dsg50 = 6) only loses life struck from behind: the script's design.
 - **PROC 80** (who is in my ZDD zone), **82**, and **META 31** (the camera to a waypoint: pyramide's switches) too.
 - **sud0's barge Doc** holds Ed, shows the pair camera and lets him go (SE Ed's B71 / R28 are retail's B15 / R4).
-- Left out, each with few uses: 126-128 and FUNC 111 (persos' lights), 37 (four icicles of the ski run), META 38 (one camera
+- Left out, each with few uses: 37 (four icicles of the ski run), META 38 (one camera
   shake in cavedoc, BEN_Breizh's: 0.15, 0.5, 15000, 1, 2; by the exe's arithmetic a jolt of two frames that is over at
-  once), the camera's tuning procedures, pyramide's PROC 156 / 184. PROC 100 and speech came on 2026-12-16.
+  once), the camera's tuning procedures, pyramide's PROC 156 / 184. PROC 100 and speech came on 2026-12-16, 126-128 and FUNC 110 / 111 (persos' lights) on 2026-12-17.
 
 ### Sounds (2026-12-11, `tools/ttre/se_sound.py`)
 

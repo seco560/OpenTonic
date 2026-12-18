@@ -214,7 +214,65 @@ def level_data(level, levels_dir=LEVELS, skier=False):
             if skier and f[0] < SNOW_GRIP:
                 return RETAIL_SNOW
             return (max(f[0], MIN_GRIP), f[1])
+
+        def sectors(self):
+            out = super().sectors()
+            if not getattr(self, '_shadows_dropped', False):
+                self._shadows_dropped = True
+                shadows = perso_shadow_sectors(self, out)
+                for sec in out:
+                    sec.collide = [i for i in sec.collide if i not in shadows]
+            return out
     return SeLevelData(sna.Level(levels_dir, level))
+
+
+def perso_shadow_sectors(data, sectors):
+    """Sectors whose static collision stands in a lift's shaft (port choice, docs/SE.md "Sectors"): on no SE collide
+    list (the SE's own +0x5C lists, read again here: LevelData.sectors has replaced them by its workaround), and every
+    collide set in them lies within the ground plan of a lift (a perso with a type 6 ID card, which Action_MoveLift moves
+    up and down) at frame 0. The lift moves through them, so the original cannot collide with them; the workaround made
+    them solid with every sector not a backdrop. sud0's lift ZOR_LaDalle: a plate 2 cm under its top (sctdallefou) held
+    Ed up as it went down, and a column of light under it (sctray03) walled him in at the bottom. Surveyed on the 11 SE
+    levels: those two are the only ones."""
+    from .level import mat_apply, mat_mul
+    lv = data.lv
+    raw = [s for s in data.root.children if s.kind == 'sector'] if data.root else []
+    index = {s.loc: i for i, s in enumerate(raw)}
+    listed = set()
+    for so in raw:
+        rec = lv.ptr(so.loc, 4)
+        node, seen = lv.ptr(rec, 0x5C) if rec else None, set()
+        while node is not None and node not in seen:
+            seen.add(node)
+            listed.add(index.get(lv.ptr(node)))
+            node = lv.ptr(node, 4)
+
+    def plan(points):
+        return [min(v[k] for v in points) for k in range(2)], [max(v[k] for v in points) for k in range(2)]
+
+    def lift(p):
+        p3d = lv.ptr(p.loc)
+        fam = lv.ptr(p3d, 0x14) if p3d else None
+        return fam and any((data.mechanics_card(lv.ptr(st, 0x30)) or (None,))[0] == 6 for st in data.family_states(fam))
+    shafts = []
+    for p in data.persos():
+        if p.collides and p.anim and lift(p):
+            vs = [mat_apply(mat_mul(p.world, mat_mul(m, p.objects[o][1])), v)
+                  for o, m in p.anim.pose(0) if o in p.collides for v in p.collides[o][0]]
+            if vs:
+                shafts.append(plan(vs))
+    near = 0.05
+    inside, outside = set(), set()
+    for so in data.walk():
+        s = data.static_sector(so)
+        if not so.collide or s is None or s in listed:
+            continue
+        lo, hi = plan([mat_apply(so.world, v) for v in so.collide[0]])
+        if any(all(lo[k] >= slo[k] - near and hi[k] <= shi[k] + near for k in range(2)) for slo, shi in shafts):
+            inside.add(s)
+        else:
+            outside.add(s)
+    return inside - outside
 
 
 # ---- the donor's Ed in the .ttlv ----
@@ -597,6 +655,9 @@ def export_level(level, out_ttlv, tex_root=OUT + '/Textures', levels_dir=LEVELS,
     # the Ed who walks there, and the ids his .ttai names persos by
     ed = se_ed.RetailEd(os.path.splitext(WALK_DONOR)[0] if skier else name, RETAIL_LEVELS) if src else None
     r = ttlv.write(data, out_ttlv, tex_root=tex_root, ed_donor=src, skip_decals=skier, cast_body=cast, retail_ed=ed)
+    if src:  # the persos' own lights (se_light.py), by the cast's ids
+        from . import cast as cast_ids, se_light
+        se_light.append(out_ttlv, data, cast_ids.se_numbers(data, ed))
     ai_out, ttai_path = None, os.path.splitext(out_ttlv)[0] + '.ttai'
     ttai = os.path.splitext(src)[0] + '.ttai' if src else None
     walk_src = find_file(os.path.join(retail_ttlv, f'{WALK_DONOR}.ttai'))

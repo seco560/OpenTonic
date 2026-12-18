@@ -6,6 +6,7 @@ Originally created by me (i.e. technically author of this repo, not Claude) to r
   * **Fixed 2026-12-15 (Claude), headless only, awaiting a playtest.** The exe's type 7 integrator replaces the matrix's rotation with its dynamics' turn once it turns; the rotor's placement is on its edge, its dynamics flat. docs/ENGINE.md "Card type 7". Scenario carota_rotor.
 * Vegetable HQ carrots (the user, 2026-12-15, recording 2026-12-15_152853, sector 58: the red family JET_DieuKRot1-3): standing above ground from the start instead of buried; once gone under they never came back: a softlock.
   * **Fixed 2026-12-15 (Claude), headless (replay + scenario carota_red_carrots), awaiting a playtest.** (1) Their B0 turns mechanics and animation off (SetActivity(0, 0, always)) before anything posed them; the exe poses a perso's channels only through GAM_PlayAnim_00415500 -> GAM_00416ee0, which it skips while both are off, so they are not drawn until B1's SetActivity(1, 1) and state 6 (coming out). Port: tc_cast_actor.posed, tc_cast_drawn. (2) They wander their pen on a type 12 glide and PROC 27 puts them back 1.5 inside its edges; the port's placement cleared the ground contact the exe's (FUN_004a7a2b / FUN_004a82ac) keeps, so at the first edge each one fell through the floor (z -2000 by 50 s) and stopped. Now place_actor keeps the report. Any perso whose first script turns both flags off before it is posed is now hidden until turned back on (carota's blue carrots too: their buried leaves no longer show).
+  * **2026-12-17, the user: "a lot of persos not properly rendering" (Tonic Viewer mode, recording 2026-12-17_193656).** Part (1) above hid every perso that turns both flags off before its first pose, and many do: sud0's arches (Totalski, Cave Doc, Pyramide warps, FRB_Section1), its kamikaze tomatoes, BigBoss's 17, pyramide's 7 ... (sud0 at 6 s: 35 perso draws gone). Read again: with both flags off GAM_00428070 calls GAM_00417810, which plays the current state's **last frame** (GAM_PlayAnim_00415500 at n_frames - 1); the skipped GAM_00416ee0 only refreshes the parts' world matrices. Port now (tc_cast_at_rest, tc_cast_pose): never posed with both off, it shows its state's last frame, nothing hidden. The red carrots' state 0 ends buried (2 of 5 parts shown, low; it starts standing, 5 parts up to 3 m); an arch has one frame; a tomato's last frame is a full pose. Not read: where the exe's parts sit before their world matrices are first refreshed (the snapshot holds no channel list); not seen in the app: the carrots' buried look (their blue cousins' leaves show again). Headless: every retail level draws as before 2026-12-15 apart from these poses; scenario carota_red_carrots updated (probe key `rest`).
   * Earlier the same day (recording 2026-12-15_000633, the blue ones in sector 49): they followed their scripts; their deaths were the pepper (Ed's dsg0 >= 100 kills them on touch).
 * Portal Ed Clone: after disappearing through a portal, a "clone" Ed is left behind. This may be a regression as it didn't happen before the previous update; possibly something to do with how "simple Ed" is still tied up in the physics engine. Fixing may uncover other pain points.
   * **Fixed 2026-10-29 (Claude), awaiting a playtest.** A regression from the 30 Hz tick blending (`step_ai`, tc_viewer.c), not simple Ed: the step-in (state 228) ends with all of Ed's parts hidden and holds that last frame (phase = the clip's length), and the blend wrapped the phase round the clip even for clips that don't loop, back to frame 0: Ed whole again where the step-in began. Only loops wrap now. viewcheck checks that none of Ed is drawn under the sud0 arch's cover. Any other state that ends holding its last frame had the same one-frame-to-start snap.
@@ -548,14 +549,16 @@ Doc is drawn right, but his sequence never started there).
 1. **To play in the app:** Land's opening (the camera on the guards dropping in), the guards (LeCanyon, marmite, Land, cock01: does the fight feel fair, are the pair camera and its
    transitions right), the SE's sounds, the barge Doc's whole sequence, the level changers (Land's end -> outro, the barge
    Doc -> sud0, cavedoc's Doc), pyramide's bath switch (`Gun_SwitchBaignoire`, never triggered in a check).
-2. **Castcheck, known:** retail cock01 "Ed dies and comes back, and runs" fails outside the default gate.
+2. **Castcheck, known:** (2026-12-17: its sound count no longer counts persos that did not run that tick; SE Land's
+   "replays sounds" was that miscount.) retail cock01 "Ed dies and comes back, and runs" fails outside the default gate.
    SE LeCanyon "no perso replays sounds" fails too (47 in 10 s, the limit 40): `CHR_Garde2emePilone`, a machine gun, one
    shot per firing state. His B59 fires whenever Ed is within 30 degrees of his front, at any distance (84 units at the
    start): the script's own. Not a replay; the limit left as it is.
-3. **Not ported:** PROC 100 (the object in the barge Doc's hand), 126-128 (persos' lights: lightning, torches), 37, META 38
-   (cavedoc's shake), the camera's fine settings (PROC 163, 165, 170-173, 182, 184, 192), speech, SE Ed's B5 and
+3. **Not ported:** PROC 100 (the object in the barge Doc's hand), 37, META 38
+   (cavedoc's shake), the camera's fine settings (PROC 163, 165, 170-173, 182 (read 2026-12-17: a 2 cm one-frame shake,
+   docs/SE.md "Perso lights"), 184, 192), speech, SE Ed's B5 and
    dsg12 / 23 / 36 / 39 / 42, water splash particles. (The SE's music: done 2026-12-12, docs/SE.md "Music"; fonts:
-   2026-12-11.)
+   2026-12-11.) Persos' lights (126-128): ported 2026-12-17, docs/SE.md "Perso lights", not seen on screen.
 4. **Totalski:** the persos may not touch Ed (`SE_HANDS_OFF`). Its run clock (`Proc_DisplayChrono`) ran all along but
    drew retail's strings 95 / 96; since 2026-12-11 the SE's text and font nodes are retail's by name (docs/SE.md "Texts and
    fonts"). Every text an SE script uses (95, 96, 97, 348) has a retail namesake (surveyed 2026-12-12): the 234 without
@@ -570,6 +573,26 @@ Doc is drawn right, but his sequence never started there).
    under the music. Port choices to revisit: one crossing a frame (the exe walks every sector one move crossed), a teleport
    counts as a crossing, the level's Retail track plays until the first crossing (the original: silence), an ambience's
    level is its theme's (the volume event's own value unread). SDL's music.c / sfx.c changes are type-checked only.
+9. **sud0's library lever (`ZOR_LevierBibliotek`, found 2026-12-17 by forcecheck, outside the gate):** grabbed from the
+   south, Ed's META 12 walk to the stick point (the lever's north side) runs into a wall for 5 s; the port's 5 s cap then
+   puts him there, but the lever's B3 has given up (TimeElapsed 5000) and gone back to B1, so his leaning is not read the
+   first time. A second grab works, and Jump lets go. The port's META 12 picks forward / backward by side, as retail
+   0x49f310 does (the SE's 0x4dbb90 picks by distance, but Ed's script is retail's). Not changed: the walk itself (a path
+   round the lever) is the gap, and META 12 is playtested elsewhere. To check in the app first.
+10. **sud0's lift to Doc's cave (`ZOR_LaDalle`), fixed headless 2026-12-17:** it started but Ed stayed up top (the
+   user's recording 2026-12-17_173333: z -3.0 from 104 to 108 s while the camera sank). A still copy of the plate in an
+   unlisted sector, made solid by the port's SE sector rule, held him; the shaft's light column then walled him in; and
+   without the copy he rests 1-3 mm under the lift's zone. Fixes: docs/SE.md "Sectors" (lift shafts) and "Zones and the
+   retail Ed". SE sud0 re-exported. Not seen in the app.
+11. **cavedoc's cage lift (`BEM_CageQuiMonteEtDescend`, 8197), found headless 2026-12-17, not fixed:** Ed in its zone 1
+   starts it (MoveLift z 17.7 -> 55.75 over 5 s; it forces Ed into a hold, B102), but it rises without him: he stays at
+   z 14.57 and is back in play at 10 s. The cage's own floor (its PCOL, local z -3.12) is at 14.58, 2 cm over the
+   shaft's static floor (tri 1120, z 14.56, wider than the cage: a real floor, not a still copy as in sud0), and the port
+   keeps Ed on the static one instead of carrying him with the cage. Repro: `probe -d ../files/out/se/ttlv cavedoc run 2
+   place 145.45 -63.79 18.2 run 4 show ed`. To read: how the exe picks the carrier when a moving perso's floor and a
+   static one coincide, and whether a rising perso pushes Ed up (docs/ENGINE.md carriers). **The user's playtest
+   (2026-12-17, the installed build): the cage did carry Ed, but near the top he fell through it.** So the headless
+   placement above is not how he boards it; start from a recording of the real boarding.
 
 **2026-12-11 change to Ed's family number (0 -> 1): reverted 2026-12-12.** It "fixed" something never playtested as broken,
 and with it SE guards took two blows and then fell off their arch alive (SE LeCanyon: family 1 is its save points). Ed is

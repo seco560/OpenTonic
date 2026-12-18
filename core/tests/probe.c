@@ -30,7 +30,8 @@
  *   print      watch W | unwatch W   W: P, ed, game or camera: a line whenever its behaviours, state, hit points ... change
  *              every S            the watched lines every S seconds too (0: changes only)
  *              show W             one line now               info P             its static data (family, states, cards)
- *              list               every cast perso           skipped [P]        primitives the scripts skipped
+ *              list               every cast perso           skipped [P|all]    primitives the scripts skipped
+ *                                                            (all: each perso that skipped any)
  *              portals            Ed's PORT portals: where, and the level they lead to
  *              rooms              the sectors scripts turned or moved, and the water surfaces not at their first height
  *              cars               custom gameplay's cars (tcx.h): where
@@ -38,9 +39,10 @@
  *              hp P N             hit points                 dsg P K            dsgvar K, as a float
  *              setdsg P K V       dsgvar K = V (float)         force P B          its normal behaviour made B
  *   check      expect P KEY LOW HIGH WHAT   P's KEY is within LOW .. HIGH, or the run fails (exit 1) though it goes on;
- *                                 WHAT names it (one word). KEY: b r st frame (behaviour, reflex, state, its frame) drawn hp active x y z,
- *                                 dsgK, d (how far from Ed along the ground) or upz (its drawn z axis's height: 1
- *                                 upright, 0 on its side); of any P: sectorN (the degrees scripts turned it), waterN (how
+ *                                 WHAT names it (one word). KEY: b r st frame (behaviour, reflex, state, its frame) rest hp active x y z,
+ *                                 dsgK, d (how far from Ed along the ground), upz (its drawn z axis's height: 1
+ *                                 upright, 0 on its side), light / lightfar / lit (its own light: on, its far, carried
+ *                                 by this frame's lights); of any P: sectorN (the degrees scripts turned it), waterN (how
  *                                 far surface N is from its first height)
  * Audits while a recording replays (-r), by environment: PROBE_CLIP=1 (the eye inside a drawn perso, or the near plane
  * in one; PROBE_CLIP_ALL=1 counts see-through ones too), PROBE_CAMCUT=1 (the eye pulled in at once, what lies between).
@@ -304,9 +306,12 @@ static void describe(int32_t w, char *state, size_t n, char *where, size_t m) {
         const tc_cast_actor *a = actor(w);
         char r[8];
         if (!a) { snprintf(state, n, "(gone)"); return; }
-        snprintf(state, n, "B%u R%s st%u hp%d/%d %s%s%s%s%s", a->ai->normal.behaviour, beh(a->ai->reflex.behaviour, r), a->ai->state,
+        tc_light L;
+        bool lit = a->light && tc_cast_light(&S.v.game->cast, a, 1, &L);
+        snprintf(state, n, "B%u R%s st%u hp%d/%d %s%s%s%s%s%s", a->ai->normal.behaviour, beh(a->ai->reflex.behaviour, r), a->ai->state,
                  a->ai->hit_points, a->ai->hit_points_max, a->ai->active ? "active" : "inactive", a->ai->dead ? " dead" : "",
-                 a->ai->frozen ? " frozen" : "", a->awake ? "" : " asleep", a->talking ? " talking" : "");
+                 a->ai->frozen ? " frozen" : "", a->awake ? "" : " asleep", a->talking ? " talking" : "",
+                 a->light ? (lit ? " light" : " light-off") : "");
         if (p) {
             float dx = a->ai->position.x - p->position.x, dy = a->ai->position.y - p->position.y;
             snprintf(where, m, "at (%.2f %.2f %.2f) d %.2f dz %.2f", (double)a->ai->position.x, (double)a->ai->position.y,
@@ -679,7 +684,7 @@ static int expect(int32_t id) {
     else if (!strcmp(key, "r")) v = ai->reflex.behaviour;
     else if (!strcmp(key, "st")) v = ai->state;
     else if (!strcmp(key, "frame")) v = ai->state_frame;
-    else if (!strcmp(key, "drawn") && id >= 0) v = tc_cast_drawn(actor(id));
+    else if (!strcmp(key, "rest") && id >= 0) v = tc_cast_at_rest(actor(id));
     else if (!strcmp(key, "hp")) v = (float)ai->hit_points;
     else if (!strcmp(key, "active")) v = ai->active && !ai->frozen && !ai->dead;
     else if (!strcmp(key, "x")) v = at.x;
@@ -693,6 +698,19 @@ static int expect(int32_t id) {
         const tc_cast_actor *a = actor(id);
         if (!a || !tc_cast_pose(&S.v.game->cast, a, 1, &w, &an, &sm)) return fail("expect upz: not posed", key);
         v = w.m[10] / tc_v3_length(tc_v3(w.m[2], w.m[6], w.m[10]));
+    } else if ((!strcmp(key, "light") || !strcmp(key, "lightfar") || !strcmp(key, "lit")) && id >= 0) {
+        /* its own light (tc_cast_light): on (1 / 0), its far now, or whether this frame's lights carry it (1 / 0) */
+        tc_light L;
+        bool on = tc_cast_light(&S.v.game->cast, actor(id), 1, &L);
+        v = !strcmp(key, "light") ? (float)on : !strcmp(key, "lightfar") ? (on ? L.far_range : -1) : 0;
+        if (on && !strcmp(key, "lit")) {
+            static tc_view_frame f;
+            uint32_t k;
+            tc_viewer_frame(&S.v, 1, &f);
+            for (k = 0; k < f.light_count && !v; k++)
+                v = f.lights[k].position[0] == L.position.x && f.lights[k].position[1] == L.position.y &&
+                    f.lights[k].position[3] == (float)L.type;
+        }
     } else if (!strncmp(key, "dsg", 3)) v = tc_ai_dsgvar_float(ai, (uint32_t)atoi(key + 3));
     else if (!strncmp(key, "sector", 6)) v = sector_turned((uint32_t)atoi(key + 6));
     else if (!strncmp(key, "water", 5)) v = water_risen((uint32_t)atoi(key + 5));
@@ -851,6 +869,19 @@ static int command(const char *cmd) {
     }
     if (!strcmp(cmd, "skipped")) {
         id = 0;
+        if (at_word < word_count && !strcmp(words[at_word], "all")) { /* every perso that skipped something */
+            const tc_cast *c = cast();
+            next();
+            for (i = 0; c && i < c->count; i++) {
+                const uint32_t *u = c->actors[i].ai ? c->actors[i].ai->unknown : NULL;
+                uint32_t k;
+                for (k = 0; u && k < 10 * TC_AI_UNKNOWN_STRIDE && !u[k]; k++) {}
+                if (!u || k == 10 * TC_AI_UNKNOWN_STRIDE) continue;
+                printf("%d %s ", (int)c->actors[i].entry->id, instance_of((int32_t)c->actors[i].entry->id));
+                skipped((int32_t)c->actors[i].entry->id);
+            }
+            return 1;
+        }
         if (at_word < word_count && resolve(words[at_word], false)) id = resolve(next(), false);
         skipped(id);
         return 1;

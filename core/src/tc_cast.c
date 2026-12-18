@@ -543,6 +543,7 @@ static tc_result init_actor(tc_cast *c, tc_cast_actor *a) {
     /* not for a scene's actors and the spawned (wherever Ed is), nor in the Special Edition: no script of its takes anybody
      * out for a power alone, so its removals and deactivations are its story's whatever the powers (docs/SE.md "Story") */
     p->removal_guard = !(e->flags & (TC_CAST_SCENE | TC_CAST_SPAWN | TC_CAST_TALK)) && c->level->edition != TC_EDITION_SPECIAL;
+    p->main_zone_rise = c->level->edition == TC_EDITION_SPECIAL ? TC_AI_SE_ZONE_RISE : 0;
     p->run_mechanics = e->mechanics;
     p->run_animation = e->animation;
     p->radius2 = e->radius2;
@@ -569,6 +570,7 @@ static tc_result init_actor(tc_cast *c, tc_cast_actor *a) {
 /* ... and what an earlier visit to the level left in it. */
 static tc_result start_actor(tc_cast *c, tc_cast_actor *a) {
     tc_result r = init_actor(c, a);
+    a->light_joined = false; /* from its start: its light waits for its first tick again */
     if (r == TC_OK) load_actor(c, a);
     return r;
 }
@@ -694,7 +696,7 @@ void tc_cast_set_main(tc_cast *c, tc_ai_perso *main) {
 
 tc_result tc_cast_init(tc_cast *c, const tc_level *l, tc_ai_perso *main) {
     const tc_cast_data *d = &l->cast;
-    uint32_t i, n = 0;
+    uint32_t i, j, n = 0;
     memset(c, 0, sizeof(*c));
     c->globals.powers = TC_AI_POWERS_ALL; /* port: every power from the start (tc_ai.h) */
     tc_cine_reset(&c->globals.cine);
@@ -760,6 +762,13 @@ tc_result tc_cast_init(tc_cast *c, const tc_level *l, tc_ai_perso *main) {
             tc_ai_model_free(&a->model);
             if (r == TC_ERR_OUT_OF_MEMORY) goto oom;
             continue;
+        }
+        for (j = 0; j < l->perso_light_count && !a->light; j++)
+            if (l->perso_lights[j].perso == e->id) a->light = &l->perso_lights[j];
+        if (a->light) {
+            a->light_far = a->light->light.far_range, a->light_step = a->light->pulse_step;
+            a->light_on = a->light->light.on != 0;
+            memcpy(a->light_color, a->light->light.color, sizeof(a->light_color));
         }
         c->by_id[e->id] = (int32_t)n;
         if (e->prso < l->perso_count) c->by_prso[e->prso] = (int32_t)n;
@@ -911,6 +920,45 @@ static void place_actor(tc_cast *c, tc_cast_actor *a, tc_vec3 at, const tc_secto
 /* One perso's frame (GAM_00428070 for a marked perso): awake when the main character's sector or its activity list
  * (+0x64) holds it (GAM_00428490), or it is on the engine's always-awake list (0x8c172c, marked every frame by the
  * main loop at 0x428a8f); then its AI within the activation radius, its animation (docs/ENGINE.md). */
+/* What its scripts asked of its light this step (PROC 126-128), taken. */
+static void take_light(tc_cast_actor *a) {
+    tc_ai_perso *p = a->ai;
+    if (p->light_state >= 0 && a->light) a->light_on = p->light_state != 0;
+    if (p->light_colored && a->light) memcpy(a->light_color, p->light_color, sizeof(a->light_color));
+    p->light_state = -1;
+    p->light_colored = false;
+}
+
+/* A pulsing light, a frame (0x434890): its far grows by the step and turns back past its largest or below 0. Port: a
+ * tick of the cast is the exe's frame. */
+static void pulse_light(tc_cast_actor *a) {
+    float far;
+    if (!a->light || !a->light->pulse || !a->light_on) return;
+    far = a->light_far + a->light_step;
+    if (far > a->light->pulse_max || far < 0) {
+        a->light_step = -a->light_step;
+        far += 2 * a->light_step;
+    }
+    a->light_far = far;
+}
+
+bool tc_cast_light(const tc_cast *c, const tc_cast_actor *a, float t, tc_light *out) {
+    const tc_ai_perso *p = a ? a->ai : NULL;
+    tc_vec3 pos, axis;
+    (void)c;
+    if (!p || !p->active || !a->light_joined || !a->light_on) return false;
+    *out = a->light->light;
+    out->on = 1;
+    memcpy(out->color, a->light_color, sizeof(out->color));
+    if (a->light->pulse) out->near_range = 0, out->far_range = a->light_far;
+    t = fminf(1, fmaxf(0, t));
+    pos = tc_v3_add(a->position_prev, tc_v3_scale(tc_v3_sub(p->position, a->position_prev), t));
+    out->position = tc_v3_add(pos, tc_v3_rotate(tc_v3(0, 0, p->heading), a->light->offset));
+    axis = tc_v3(a->entry->world.m[2], a->entry->world.m[6], a->entry->world.m[10]);
+    out->direction = tc_v3_normalize(tc_v3_rotate(tc_v3(0, 0, p->heading - a->heading0), axis));
+    return true;
+}
+
 static void step_actor(tc_cast *c, tc_cast_actor *a, float dt, const tc_sectors *s, uint16_t main_sector,
                        tc_vec3 main_pos) {
     uint32_t k;
@@ -923,6 +971,7 @@ static void step_actor(tc_cast *c, tc_cast_actor *a, float dt, const tc_sectors 
         a->position_prev = p->position;
         a->rot_prev = a->dyn->tilted ? a->dyn->rot : tc_v3(0, 0, p->heading);
         a->thought = false;
+        pulse_light(a);
         if (p->reinit_requested) { /* PROC 257 on a perso that comes back (std game +0x20 = 1): from its start, out */
             uint16_t serial = p->sound_serial; /* its stopped sounds stay stopped */
             tc_ai_free(p);
@@ -990,6 +1039,8 @@ static void step_actor(tc_cast *c, tc_cast_actor *a, float dt, const tc_sectors 
         }
         if (p->motion.teleport_set) place_actor(c, a, p->motion.teleport, s); /* its own SetPositionFrom */
         a->thought = think;
+        a->light_joined |= think && a->light;
+        take_light(a);
         c->thinking += think;
         if (moves && !p->frozen && !tc_cast_mechanics(c, a, dt)) { /* (frozen by this very step: from now on); port: turning
                                                                   * in place stands in for the others */
@@ -1390,8 +1441,8 @@ const tc_cast_actor *tc_cast_actor_of(const tc_cast *c, uint32_t prso) {
     return &c->actors[c->by_prso[prso]];
 }
 
-bool tc_cast_drawn(const tc_cast_actor *a) {
-    return a && a->ai && (a->posed || a->ai->run_mechanics || a->ai->run_animation);
+bool tc_cast_at_rest(const tc_cast_actor *a) {
+    return a && a->ai && !a->posed && !a->ai->run_mechanics && !a->ai->run_animation;
 }
 
 /* MAID3DVR.EXE 0x439760: of the speaker's mouth objects the one nearest to the line's phonemes now, the first byte
@@ -1441,7 +1492,7 @@ bool tc_cast_pose(const tc_cast *c, const tc_cast_actor *a, float t, tc_mat34 *w
     if (a->state_prev == p->state && p->state_frame >= a->frame_prev) frame = a->frame_prev + (p->state_frame - a->frame_prev) * t;
     s0 = frame > 0 ? (uint32_t)frame : 0;
     s->blend = frame - (float)s0;
-    if (s0 >= n) { s0 = n - 1; s->blend = 0; }
+    if (s0 >= n || tc_cast_at_rest(a)) { s0 = n - 1; s->blend = 0; }
     s->s0 = s0;
     s->s1 = s0 + 1 < n ? s0 + 1 : (st->next == (int16_t)p->state ? 0 : n - 1);
     *anim = an;

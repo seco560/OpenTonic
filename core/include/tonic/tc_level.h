@@ -421,6 +421,17 @@ typedef struct tc_light {
     float color[4];
 } tc_light;
 
+/* A perso's own light (.ttlv PLGT, the Special Edition's MSLight; tools/ttre/se_light.py, docs/SE.md "Perso lights"),
+ * by its id (as CAST's). light: its GLI light as the level puts it (type, on, near and far, colour; position and direction
+ * are the perso's, at every frame). A pulsing one's far swings between 0 and pulse_max by pulse_step a frame. */
+typedef struct tc_perso_light {
+    uint16_t perso;
+    uint8_t pulse;
+    tc_light light;
+    tc_vec3 offset;              /* from the perso, turned with its heading */
+    float pulse_step, pulse_max;
+} tc_perso_light;
+
 /* .ttlv WAYS (tools/ttre/ai.py ways_chunk; docs/ENGINE.md "Ways and waypoints"): the level's waypoints, numbered from 1
  * as the scripts hold them (node type 29, waypoint dsgvars; 0 none), and the persos' ways (perso +0x1C, the MS_Way:
  * GoOverWay's routes), each a list of waypoint numbers. */
@@ -537,6 +548,8 @@ typedef struct tc_level {
     tc_particle_source *particle_sources;
     uint32_t sound_rolloff_count; /* .ttlv SND3 (absent: none): the persos with a sound rolloff of their own */
     tc_level_rolloff *sound_rolloffs;
+    uint32_t perso_light_count;  /* .ttlv PLGT (absent: none): the persos with a light of their own */
+    tc_perso_light *perso_lights;
     uint32_t pick_count;         /* .ttlv SPIK (absent: none; those events play nothing) */
     tc_level_pick *picks;
     tc_speech_data speech;       /* .ttlv SPCH (optional) */                /* .ttlv WAYS (none: no waypoints; the way primitives then do nothing) */

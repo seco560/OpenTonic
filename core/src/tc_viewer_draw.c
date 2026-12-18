@@ -599,7 +599,6 @@ static const tc_view_draw *build_draws(tc_viewer *v, uint32_t *count, uint32_t *
             const tc_cast_anim *an;
             tc_mat34 w34;
             uint32_t ch;
-            if (!v->tape && !tc_cast_drawn(actor)) continue; /* never posed, its animation off */
             if (v->tape ? !tcv_tape_actor_pose(v, actor, &w34, &an, &s)
                         : !tc_cast_pose(&v->game->cast, actor, v->game->tick_time / TC_ED_AI_TICK, &w34, &an, &s))
                 continue;
@@ -954,6 +953,35 @@ const tc_view_draw *tc_viewer_draws(tc_viewer *v, uint32_t *count, uint32_t *opa
     return d;
 }
 
+/* Whether a frame drawn from sector `from` pushes the dynamic lights of sector s: its own, and those of the sectors it
+ * lists (SCT_fn_vSendSectorWhereIAmToViewport, docs/SE.md "Lighting"). Unknown sectors: yes. */
+static bool lights_reach(const tc_viewer *v, uint16_t from, uint16_t s) {
+    const tc_sector *sec;
+    uint32_t k;
+    if (!v->sectors || from >= v->sectors->count || s >= v->sectors->count || from == s) return true;
+    sec = &v->sectors->sectors[from];
+    for (k = 0; k < sec->visible_count; k++)
+        if (sec->visible[k].sector == s) return true;
+    return false;
+}
+
+/* The persos' own lights that are on (tc_cast_light; the Special Edition's): each joins its sector's dynamic lights
+ * (0x426e00 -> 0x426e70), so it lights the whole frame drawn from a sector that reaches it, at once (no fade). */
+static void perso_lights(const tc_viewer *v, tc_view_frame *out) {
+    const tc_cast *c;
+    uint32_t i;
+    tc_light L;
+    if (!v->playing || !v->game || !v->game->has_cast || !v->game->use_ai || !v->level->perso_light_count) return;
+    c = &v->game->cast;
+    for (i = 0; i < c->count && out->light_count < TC_VIEW_MAX_LIGHTS; i++) {
+        const tc_cast_actor *a = &c->actors[i];
+        if (!a->light || !tc_cast_light(c, a, v->game->tick_time / TC_ED_AI_TICK, &L)) continue;
+        if (L.type != TC_LIGHT_SPHERICAL && L.type != TC_LIGHT_PARALLEL) continue; /* hotspots: not read yet */
+        if (!lights_reach(v, v->light_sector, a->sector.sector)) continue;
+        tcv_view_light(&out->lights[out->light_count++], &L, 1);
+    }
+}
+
 void tc_viewer_frame(const tc_viewer *v, float aspect, tc_view_frame *out) {
     const tc_camera *c = &v->camera;
     tc_vec3 right = tc_camera_right(c);
@@ -1010,6 +1038,7 @@ void tc_viewer_frame(const tc_viewer *v, float aspect, tc_view_frame *out) {
         o = &out->lights[out->light_count++];
         tcv_view_light(o, L, w);
     }
+    if (game) perso_lights(v, out);
     /* the draws' own (tc_view_draw.light_first) */
     for (i = 0; game && i < v->char_light_count && out->light_count + i < TC_VIEW_MAX_LIGHTS; i++)
         out->lights[out->light_count + i] = v->char_lights[i];
