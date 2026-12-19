@@ -34,6 +34,9 @@ extern "C" {
 /* With TC_FLAG_TRANSPARENT: the texture is added to what is behind it (x its alpha), unlit: the Special Edition's "_AD"
  * textures (sparkles, flames, light beams; docs/SE.md "Cut-outs and added textures"). Bit 8 is the custom layer's. */
 #define TC_FLAG_ADDITIVE (1u << 9)
+/* Set by tc_viewer on draws: a copy of a perso's part left behind by the afterimage (tc_viewer_afterimage), blended at its
+ * fading alpha. Not the game's: the camera's sight and the recordings' draw hash leave these out. */
+#define TC_FLAG_AFTERIMAGE (1u << 10)
 /* The original's alpha test for cut-outs (GliDX6vr.dll: ALPHAFUNC GREATEREQUAL, ALPHAREF 0xE1). */
 #define TC_ALPHA_REF (225.0f / 255.0f)
 #define TC_HIDDEN 0xFFFFu /* "shown object" value of a hidden channel */
@@ -528,6 +531,9 @@ typedef struct tc_level {
     char *lightmap_atlas;        /* per-triangle lightmaps packed into one image, path relative to the .ttlv (NULL: none) */
     uint32_t texture_count;
     char **textures;             /* NUL-terminated UTF-8 paths relative to the .ttlv */
+    /* Port: the fix's ripple quad's texture (Effects/TirBulle_anu: the fix object DAT_008ba080, docs/ENGINE.md "Mode291
+     * / 292"), added to textures at load beside the retail Ed's own (Textures/ed2/); -1 none (no Ed textures). */
+    int32_t ripple_texture;
     uint32_t mesh_count;
     tc_mesh *meshes;             /* static world, engine space, Z up */
     uint32_t perso_count;

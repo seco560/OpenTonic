@@ -630,7 +630,18 @@ static value v_int(int32_t i) { value v; memset(&v, 0, sizeof(v)); v.type = V_IN
 static value v_float(float f) { value v; memset(&v, 0, sizeof(v)); v.type = V_FLOAT; v.f = f; return v; }
 static value v_vec(tc_vec3 x) { value v; memset(&v, 0, sizeof(v)); v.type = V_VEC; v.v = x; return v; }
 static float as_float(value v) { return v.type == V_FLOAT ? v.f : v.type == V_VEC ? v.v.x : (float)v.i; }
-static int32_t as_int(value v) { return v.type == V_FLOAT ? (int32_t)v.f : v.i; }
+/* A float as an integer, truncated. Port: a NaN (the value of a primitive not modelled, FUNC's default) is 0 and a float
+ * beyond int32 saturates. In C that conversion is undefined: ARM gave these values, x86 gave INT32_MIN and a compiler may
+ * give anything, so the Mac and Linux builds disagreed (2026-12-19: every level's World stores FUNC 133's NaN in an
+ * integer dsgvar at 60 s). The values are ARM's, which the recordings were made with. The exe's x87 conversion would give
+ * 0x80000000, but its FUNC 133 never returns a NaN. */
+static int32_t as_int(value v) {
+    if (v.type != V_FLOAT) return v.i;
+    if (v.f != v.f) return 0;
+    if (v.f >= 2147483648.0f) return INT32_MAX;
+    if (v.f < -2147483648.0f) return INT32_MIN;
+    return (int32_t)v.f;
+}
 static bool truthy(value v) {
     return v.type == V_FLOAT ? v.f != 0 : v.type == V_VEC ? (v.v.x != 0 || v.v.y != 0 || v.v.z != 0) : v.i != 0;
 }
@@ -1106,8 +1117,13 @@ static bool zdd_holds(const tc_ai_perso *q, int32_t k, tc_vec3 x) {
     if (!e) return false;
     m = e->zone_inverse;
     if (q->zones_follow) x = global_to_local(q, tc_v3_sub(x, q->position));
-    else x = tc_v3(m[0] * x.x + m[1] * x.y + m[2] * x.z + m[3], m[4] * x.x + m[5] * x.y + m[6] * x.z + m[7],
-                   m[8] * x.x + m[9] * x.y + m[10] * x.z + m[11]);
+    else {
+        if (q->zone_placed && (q->heading != q->zone_heading || q->position.x != q->zone_place.x ||
+                               q->position.y != q->zone_place.y || q->position.z != q->zone_place.z))
+            x = tc_v3_add(q->zone_place, tc_v3_rotate(tc_v3(0, 0, q->zone_heading - q->heading), tc_v3_sub(x, q->position)));
+        x = tc_v3(m[0] * x.x + m[1] * x.y + m[2] * x.z + m[3], m[4] * x.x + m[5] * x.y + m[6] * x.z + m[7],
+                  m[8] * x.x + m[9] * x.y + m[10] * x.z + m[11]);
+    }
     for (z = 0; z < e->zone_count; z++) {
         const tc_cast_zone *zn = &e->zones[z];
         if (k >= 0 && (int32_t)zn->index != k) continue;
@@ -2559,7 +2575,14 @@ static uint32_t procedure(run *r, uint32_t i) {
         return 0;
     }
     case 5: case 6: { /* ActivatePerso (GAM_Objinit_004199f0: not when dead) / DeactivatePerso (GAM_Objinit_00419a10) */
-        tc_ai_perso *q = target(r, arg(r, i, 0));
+        value who = arg(r, i, 0);
+        tc_ai_perso *q = target(r, who);
+        if (!q && who.type == V_PERSO && who.i > 0) { /* not in the cast: its host's (tc_ai_globals.activation_orders) */
+            tc_ai_globals *g = p->globals ? p->globals : &p->own_globals;
+            if (g->activation_order_count < TC_AI_MAX_ACTIVATION_ORDERS)
+                g->activation_orders[g->activation_order_count++] = c == 5 ? who.i : -who.i;
+            return 0;
+        }
         if (q && q != p && q->main_actor == 0) return 0; /* port: the player stays (his host does not read it anyway) */
         if (q && c == 6) {
             bool was_frozen = q->frozen; /* a removal's prop stays one */
@@ -2892,9 +2915,17 @@ static uint32_t procedure(run *r, uint32_t i) {
         p->motion.detach = true;
         if (p != r->p) p->motion.detach_by_other = true;
         return 0;
+    case 291: case 292: { /* PROC_Mode291Etc_0048cc20: the perso into (291) or out of (292) effect table k */
+        int32_t k = as_int(arg(r, i, 0));
+        /* 1: the afterimage (GAM_00414980 / 004149c0), 2: the ripples (GAM_004142b0 / 00414300), drawn by the host.
+         * Port: 0 (a splash trail, GAM_004145f0, which Ed never asks for) and 3 (GAM_00414050) are not drawn */
+        if (k == 2) p->ripples = c == 291;
+        else if (k == 1) p->afterimage = c == 291;
+        return 0;
+    }
     case 25: case 26: case 32: case 33:
     case 105: case 106: case 107: case 108:
-    case 236: case 278: case 279: case 291: case 292:
+    case 236: case 278: case 279:
         return 0; /* world, sound, text, camera and channel effects: no-ops for now */
     default: unknown(r, i); return 0;
     }

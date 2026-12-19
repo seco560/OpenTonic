@@ -41,6 +41,7 @@ layout(location = 2) out vec4 vColor;
 layout(location = 3) out vec3 vWorld;   // world position, for fog
 layout(location = 4) out vec2 vUV2;     // lightmap atlas coordinates; x < 0: none
 layout(location = 5) out float vAlpha;  // the draw's alpha (d.ambient.w = tc_view_draw.alpha: a perso's fade)
+layout(location = 6) out float vWaterDepth;  // under the water effect: how far below the plane, before the lift; else 0
 
 // A baked set's colour; objects without that set keep set 0.
 vec4 baked(uint s) {
@@ -118,10 +119,12 @@ void main() {
     vAlpha = d.ambient.w;
     vUV = inUV + fract(d.scroll * u.time);             // textures repeat, so wrap to keep precision
     vColor = mix(baked(u.lightSet), baked(u.lightNext), u.lightBlend);  // a change between sets: their lerp
+    vWaterDepth = water ? max(0.0, d.water.x - real.z) : 0.0;
     if (u.lighting == 0u) {  // the vertex's light itself (alpha 1); sprites unlit
         vec3 n = length(vNormal) > 0.0 ? normalize(vNormal) : vec3(0.0);
         vColor = d.billboard != 0u ? vec4(1.0)
                : vec4(game_light(vColor, real, n, (d.model * vec4(inCentre, 1.0)).xyz), 1.0);
-        if (water) gl_Position = underwater_wobble(gl_Position, real.z - d.water.x, eyeDepth);
     }
+    // the water effect is the driver's, not the lighting's: under either option (before 2026-12-19 only the original's)
+    if (water) gl_Position = underwater_wobble(gl_Position, real.z - d.water.x, eyeDepth);
 }

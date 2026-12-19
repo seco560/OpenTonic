@@ -114,8 +114,46 @@ typedef struct tc_cast_ghost_perso {
 } tc_cast_ghost_perso;
 #define TC_CAST_GHOST_OWN_MEMORY (-2)
 
+/* The port's rules for a level's cast: where it departs from the exe as read, or where the two editions are run
+ * differently, in one place (docs/UNTANGLE.md "U1", with the decisions each row waits on). tc_cast_init fills it from the
+ * level (tc_cast_rules_for); nothing else in the cast or the interpreter asks which edition a level is. A row's comment
+ * says what it does, why, and its value per edition; "exe" marks the value that does what the exe does. */
+typedef struct tc_cast_rules {
+    /* A perso's RemovePerso / DeactivatePerso of another (PROC 257 / 6) takes it out only when the main actor was near it
+     * lately (tc_ai_perso.removal_guard, TC_AI_REMOVAL_MS): a pickup goes, a story check that would empty the level of
+     * something the port's all-powers start already "did" leaves a frozen prop. Not for scenes, the spawned or speakers,
+     * and never in the game's own story (tc_ai_globals.real_story). Retail: on (level select starts with every power).
+     * SE: off (exe): no SE script removes a perso for a power alone (docs/SE.md "Story"). */
+    bool removal_guard;
+    /* Zone tests (COND 13, 15, PROC 80) see the main actor's origin this much higher (tc_ai_perso.main_zone_rise).
+     * Retail: 0 (exe). SE: TC_AI_SE_ZONE_RISE: its zones sit for the SE Ed's resting height, and Retail's Ed plays the SE
+     * levels (docs/SE.md "Zones and the retail Ed"). A workaround of the donor Ed, not a choice between behaviours. */
+    float main_zone_rise;
+    /* Walkers (card types 0 and 4) can be pushed: their obstacle carries their card's mass (+4; tc_obstacle.mass).
+     * Retail: off (exe: Retail's exe has no pushing). SE: on (exe: MAID3DVR.EXE 0x51b342). */
+    bool pushing;
+    /* The main actor riding a perso later in the walk runs right after it, as its child in the exe's tree, not at his own
+     * place (tc_cast_tick, tc_ai_perso.carried_by). SE: on (exe; cavedoc's cage lift rode him a tick behind, sunk into its
+     * floor). Retail: off: it moves rides already played and accepted (the user's recording 2026-12-18_071652: retail sud0
+     * and cavedoc drifted). Waits on the user. */
+    bool riders_after_carrier;
+    /* A perso the export marks as kept off the main actor (tools/ttre/cast.py KEPT_OFF_MAIN, today marmite's magnet
+     * switch) may not force his behaviours nor write his dsgvars (tc_ai_perso.keep_off_main). Both: on (port). */
+    bool keep_off_main;
+    /* A hint scene's speakers (TC_CAST_TALK) cut their META 29 waits short: the scene's camera pauses, with no camera
+     * to wait for (tc_ai_perso.brisk). Both: on (port). */
+    bool brisk_speakers;
+    /* The camera's copy that the main actor's scripts read (a ghost with his memory, role 1) is not written by the cast,
+     * but for its shot (TC_AI_CAMERA_SHOT_DSG): the cutscene triggers' camera modes would hold him
+     * (tc_ai_perso.read_only_for_cast). Both: on (port). */
+    bool camera_read_only;
+} tc_cast_rules;
+/* The rules a level of this edition (tc_level.edition) is run by. */
+void tc_cast_rules_for(tc_cast_rules *r, uint8_t edition);
+
 typedef struct tc_cast {
     const tc_level *level;
+    tc_cast_rules rules;         /* the port's rules for this level (tc_cast_rules_for its edition) */
     uint32_t count;
     tc_cast_actor *actors;
     tc_ai_state **states;        /* per family */
@@ -126,6 +164,8 @@ typedef struct tc_cast {
     int32_t *by_id;              /* perso id -> actor index (< count), count + ghost index, -1 */
     uint32_t id_count;
     int32_t *by_prso;            /* tc_level.persos index -> actor index, -1 */
+    uint8_t *prso_off;           /* tc_level.persos index -> 1: a perso not in the cast that a script turned off
+                                  * (tc_ai_globals.activation_orders): not drawn, its obstacle not met */
     tc_ai_perso *main;
     int32_t main_id;
     /* The main character as an actor of the cast (actors[count], past the counted ones: no loop over the cast meets
@@ -151,7 +191,7 @@ typedef struct tc_cast {
     struct tc_obstacles *obstacles; /* the perso obstacles its actors pose (tc_cast_set_obstacles), NULL none */
     struct tc_collision *world;  /* host-fed: the static world (and its obstacles) the actors' own sweeps meet, NULL none */
     struct tc_collision *sight;  /* host-fed: FUNC 162's geometry (tc_game.sight), NULL: world */
-    const tc_sectors *sectors;   /* the step's (tc_cast_step*): an actor sweeps its own sector's collide list */
+    const tc_sectors *sectors;   /* the tick's (tc_cast_tick): an actor sweeps its own sector's collide list */
     int32_t main_carrier;        /* host-fed: the perso the main actor rides (tc_mec_walk.carrier), -1 none */
     bool has_scripts_eye;        /* host-fed (tc_cast_set_scripts_eye): where the cast sees the camera perso */
     tc_vec3 scripts_eye;
@@ -202,14 +242,8 @@ void tc_cast_free(tc_cast *c);
  * he keeps a copy of share his again). */
 void tc_cast_detach_main(tc_cast *c);
 void tc_cast_set_main(tc_cast *c, tc_ai_perso *main);
-/* One tick (TC_ED_AI_TICK), after the main actor's: the clock is his (main->time_ms). s / main_sector: the level's
- * sectors and his sector (NULL / TC_SECTOR_NONE: everything is awake). */
-void tc_cast_step(tc_cast *c, float dt, const tc_sectors *s, uint16_t main_sector);
-/* The same in the exe's order around the main actor: the run-first persos (tc_cast_step_first), his step, the others
- * (tc_cast_step_rest). */
-void tc_cast_step_first(tc_cast *c, float dt, const tc_sectors *s, uint16_t main_sector);
-void tc_cast_step_rest(tc_cast *c, float dt, const tc_sectors *s, uint16_t main_sector);
-/* One tick of the game, the exe's frame (docs/ENGINE.md "The frame"): the run-first persos (tc_cast_step_first), then
+/* One tick of the game (TC_ED_AI_TICK), the exe's frame (docs/ENGINE.md "The frame"); the clock is the main actor's
+ * (main->time_ms), s the level's sectors (NULL: everything is awake). The run-first persos, then
  * the dynamic world's walk in tree order with the main character's actor stepped by its brain (tick: tc_brain.h) at his
  * own place in it (main_id: the persos before him in the walk run first), each perso from his sector (his: the brain's)
  * and position as they are when it runs; then the moved sectors. The main character's actor must be attached
@@ -261,6 +295,8 @@ void tc_cast_set_scripts_eye(tc_cast *c, bool on, tc_vec3 at);
 const tc_mat34 *tc_cast_sector_matrix(const tc_cast *c, uint16_t sector);
 /* The actor that draws level perso `prso` (tc_level.persos index), or NULL. */
 const tc_cast_actor *tc_cast_actor_of(const tc_cast *c, uint32_t prso);
+/* Level perso `prso`, not in the cast, is turned off by a script (DeactivatePerso): not drawn. */
+bool tc_cast_perso_off(const tc_cast *c, uint32_t prso);
 /* How to draw an actor, t (0..1) into the time since the last tick: its world matrix and its state animation with the
  * sample. false: not drawn (inactive, or no animation). */
 /* Actor a's own light now (the Special Edition's perso lights; docs/SE.md "Perso lights"), t as tc_cast_pose's: false

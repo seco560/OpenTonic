@@ -121,16 +121,17 @@ uint32_t tc_viewer_particles(tc_viewer *v, const tc_particle_vertex **vertices, 
                              const tc_particle_batch **batches) {
     const tc_particles *ps = &v->particles;
     bool hidden[TC_PARTICLE_MAX_EMITTERS];
-    uint32_t alive, i, nb;
+    uint32_t alive, rings, i, nb = 0;
     const tc_camera *c = &v->camera;
     tc_vec3 right = tc_camera_right(c), up = tc_v3_cross(right, tc_camera_forward(c));
     float t, pixel;
     *vertices = NULL, *vertex_count = 0, *batches = NULL;
-    if (!v->has_particles || !v->game || !v->playing) return 0;
-    alive = tc_particles_alive(ps);
-    if (!alive) return 0;
-    if (alive * 6 > v->particle_capacity) {
-        uint32_t want = alive * 6 + 1200;
+    if (!v->game || !v->playing) return 0;
+    alive = v->has_particles ? tc_particles_alive(ps) : 0;
+    rings = v->level->ripple_texture >= 0 ? tcv_ripple_count(v) : 0;
+    if (!alive && !rings) return 0;
+    if ((alive + rings) * 6 > v->particle_capacity) {
+        uint32_t want = (alive + rings) * 6 + 1200;
         tc_particle_vertex *nv = (tc_particle_vertex *)tc_alloc(sizeof(tc_particle_vertex) * want);
         if (!nv) return 0;
         tc_free(v->particle_vertices);
@@ -150,8 +151,20 @@ uint32_t tc_viewer_particles(tc_viewer *v, const tc_particle_vertex **vertices, 
     t = v->game->tick_time / TC_ED_AI_TICK;
     /* a line is one pixel wide at 600 lines (the original drew one-pixel lines at its own resolution) */
     pixel = 2 * tanf(c->vertical_fov * 0.5f) / 600.0f;
-    nb = tc_particles_build(ps, t, c->position, right, up, pixel, hidden, v->particle_vertices, v->particle_capacity,
-                            vertex_count, v->particle_batches);
+    if (alive)
+        nb = tc_particles_build(ps, t, c->position, right, up, pixel, hidden, v->particle_vertices, v->particle_capacity,
+                                vertex_count, v->particle_batches);
+    if (rings) { /* the ripples (tc_viewer_ripples.c): one more batch */
+        uint32_t first = *vertex_count, n = tcv_build_ripples(v, t, v->particle_vertices + first, v->particle_capacity - first);
+        if (n) {
+            tc_particle_batch *b = &v->particle_batches[nb++];
+            b->texture = v->level->ripple_texture;
+            b->additive = 0;
+            b->first = first;
+            b->count = n;
+            *vertex_count += n;
+        }
+    }
     *vertices = v->particle_vertices;
     *batches = v->particle_batches;
     return nb;

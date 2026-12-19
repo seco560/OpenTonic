@@ -215,6 +215,69 @@ Originally created by me (i.e. technically author of this repo, not Claude) to r
     walks from the town into each; the lighthouse (to 25.4), the fire tower (32.8) and the building site climbed by
     a camera-steered probe. The bar's barman borrowed for it plays one frame (a statue).
 
+* Audit and water, 2026-12-19 (Claude; headless and code reading only, nothing seen in the app).
+  * **Fixed: a NaN stored as an integer** (`as_int`, core/src/tc_ai.c). A primitive the port does not model returns NaN
+    (FUNC's default), and every level's World stores FUNC 133's into an integer dsgvar at 60 s of play. In C that
+    conversion is undefined: ARM gave 0, x86 gives INT32_MIN. Now NaN is 0 and floats beyond int32 saturate, which is
+    what ARM gave, so the recordings still replay (the keeper: all held segments exact). FUNC 133 itself is still
+    skipped (docs/ENGINE.md has what it stores; no script reads it). Port it just before the next keeper is chosen: the
+    replay's cast hash covers dsgvars, so the value would drift every existing recording.
+  * **Fixed: viewcheck read an uninitialised recorder** (core/tests/viewcheck.c: two viewer descriptions never set
+    `recorder`; the normal build passed by luck, AddressSanitizer crashed in tc_rec_begin). Every description there is
+    zero-initialised now. The whole gate under ASan + UBSan finds nothing else in the core.
+  * **Open: replays are exact only between builds compiled alike.** The keeper drifts on every held segment (last
+    float digits first) when the compiler's libm call rewriting is off (`-fno-builtin`), and under ASan: clang pairs a
+    sinf and a cosf of one angle into Apple's `__sincosf_stret`, which rounds differently. Which pairs it merges depends
+    on inlining, so an unrelated edit can shift results, and Mac against Linux cannot match (docs/RECORDING.md). The
+    fix is the core's own trig (sinf, cosf, atan2f, acosf, asinf, atanf, tanf, expf, logf, powf; vendored float
+    versions), called so the compiler cannot rewrite them. It changes every float result: do it right before a new
+    keeper is chosen, with FUNC 133.
+  * **Fixed (the user asked, 2026-12-19): the ripples round Ed in water** (the user: "the particles he should be leaving
+    with his feet after he gets out of the water don't appear"). Ed's level-start behaviour (B63) calls `Mode291(2)`,
+    and nothing in his scripts turns it off; the port left PROC 291 / 292 out as "visual". Now ported
+    (core/src/tc_viewer_ripples.c; docs/ENGINE.md "Mode291 / 292"): while his feet's water point is in and his head's
+    out, a ring is put on the surface every 700 ms when still, 200 ms swimming, 100 ms fast; each grows and fades over
+    1.5 s, drawn with the fix's own ring texture (Effects/TirBulle_anu, read from the level's .gpt). Not game state:
+    replays unchanged. Seen in the app (shots, 2026-12-19): sud0's river and cavedoc's pool, round him at rest and in a
+    trail behind him; on the Special Edition's bright yellow river the faint white ring hardly shows. The afterimage
+    came next (the entry below).
+  * **Fixed (the user asked, 2026-12-19): the afterimage** (Mode291(1), GAM_004149f0; docs/ENGINE.md "Mode291 /
+    292"): copies of Ed's parts as posed, left behind him and fading, 0.769 of his alpha halved each tick over 6
+    ticks (core/src/tc_viewer_afterimage.c). His scripts turn it on for the side-step (B86, 0.5 s), jumps and attacks
+    and his falling reflex R33, about 20 behaviours and 2 reflexes, and off on leaving them (dsg11 keeps whether it is
+    on). Seen in the app: the side-step's trail in sud0. Port choices: stepped with the game's ticks (the exe: per
+    drawn frame), its fade eased across the tick; no 4-perso cap; one LOD (the exe draws the copies at the farthest);
+    copies only of what is drawn (none in first person). Not game state: the camera's sight and the recordings' draw
+    hash leave the copies out (TC_FLAG_AFTERIMAGE). The user saw a faded Ed in the chat with XYZ at cavedoc's start
+    (retail): the falling reflex R33 turns it on and the behaviour XYZ forces him into (B42) never turns it off, so it
+    stays on through the walk the chat makes him do; not reproduced headless (a fresh cavedoc start never turns it on).
+    If the original shows no trail there, that is the next thing to look at.
+  * **Fixed (2026-12-19, my own regression of the same day): PROC 25, 26, 32, 33 and 105-108 fell into the 291 / 292
+    case** once the ripples gave it a body, so any of them called with 1 or 2 turned the afterimage or the ripples off.
+    Their no-op case stands apart again (tc_ai.c).
+  * **Fixed (the user asked, 2026-12-19): Ed swims with his swim states' body.** Underwater swimming (card type 1,
+    core/src/tc_mec_perso.c swim_move) moved him with tc_player's upright capsule, its bottom at his origin. The exe's
+    type 1 integrator collides and moves with the state's ZDM spheres, as flight does (docs/NOTES.md "Swimming and
+    water, decoded with types": MEC_004be1bd, flags 0x10). Ed's swim states (6, 7, 8, 21, 24; not the surface ones,
+    5 / 18 / 19, card type 7) carry the standing spheres 0.69 lower: his origin is at his hips. Now they are posed with
+    the swim frame (tc_mec_swim_model_axes) and swept as the flight's. Headless: in sud0's river, diving head first
+    (pitch 160 deg), the origin stops 1.4 above the bed instead of on it, where his head went about 1.5 into the bed.
+    Resting in cavedoc's pool he stays 0.78 higher. Eight walks and dives in cavedoc's pool give the same behaviours
+    as before. The posed move also respawns him 20 below the level, as every other mover does (tc_player's
+    did it for him before; a first version of this fix let him fall forever through the void outside cavedoc's cave). Not read:
+    whether the exe keeps the response's velocity after a hit underwater (the flight's FUN_004c3dc3 rule), and
+    FUN_004a98a0 re-reading the swim angles after one. Replays: the keeper's two held segments where Ed swims (2, 5)
+    drift at his first frame in the water; they are out of the .keep, with the reason, until a new keeper. Not seen in
+    the app: how a turn or a dive looks against a wall (the rotating spheres push him off it, as flight's do).
+  * **Fixed (the user asked, 2026-12-19): the water effect under LIGHTING = PORT.** The wobble (GLIGLOU_00442ae0) ran
+    inside `if (u.lighting == 0)` and the underwater tint only in game_light, so under PORT only the depth lift
+    remained. Both shaders (Sources/OpenTonic/Shaders.metal, sdl/shaders/level.vert/.frag) now wobble under either
+    option, and PORT gets the same tints on its light factor (port_water_tint: the default one added at the
+    original's scale, the Special Edition's multiplied). Metal compiled (makeLibrary); the GLSL is read-checked only
+    (no glslang on this Mac). Seen in the app (shots of a dive in sud0's river under both options, 2026-12-19): under
+    PORT Ed and the river now take the depth's tint, a little brighter than under ORIGINAL, as PORT's light is; the
+    wobble moves, so a still shot cannot show it.
+
 ## Bigger Areas of Improvement
 
 These might not necessarily be called bugs, but rather more overarching issues with certain parts of the game. Also not including obvious ones, like implementing actual game mechanics, story progression, item collection etc. There's a lot to go still.
@@ -593,6 +656,26 @@ Doc is drawn right, but his sequence never started there).
    static one coincide, and whether a rising perso pushes Ed up (docs/ENGINE.md carriers). **The user's playtest
    (2026-12-17, the installed build): the cage did carry Ed, but near the top he fell through it.** So the headless
    placement above is not how he boards it; start from a recording of the real boarding.
+   **2026-12-18, from the user's playtest recording (2026-12-18_071652, mark 3): two causes, both fixed headless.**
+   (a) Ed rode 18 cm sunk in the cage floor: the port stepped him before his carrier (the cast in id order; the exe walks
+   the tree, where the rider is the cage's child): riders now run right after their carrier (tc_cast_tick, `carried_by`), on SE levels only (on Retail's it moved
+   accepted rides: the replay's retail sud0 and cavedoc drifted; the user's call).
+   (b) Near the top his head met the hatch plates (`BEM_PlaquesAscen`, 8198): the cage's B0 turns them off
+   (DeactivatePerso) on the way up and on again coming down, but they have no AI, are not in the cast, and the call did
+   nothing. Now such a call reaches the perso's collision and drawing (`tc_ai_globals.activation_orders`). On the
+   replay he rides level to the top (dz 3.11 throughout). No scenario yet; not seen in the app.
+12. **cavedoc's robot (`BEM_RobotTheEnd`, 8213), the user's 12-18 playtest ("completely broken"), fixed headless:** its
+   ZDD zones stayed where it was placed (the port inverted the placement once; the exe tests a zone in the perso's live
+   matrix, GAM_ZoneContains_0041f210). Trapped on the slab (DalleCage's zone 1, B1) it never saw Super Ed in its zone 2,
+   so it never ran (B3) and stayed in states that refuse its fall. Every perso's ZDD zones follow it now (Retail's too).
+   Scenarios: se/cavedoc_robot_trapped.probe (fails on the old zones), se/cavedoc_robot.probe (the blow, the fall, the
+   stick). Also, the SE's part zones (ZDE zones on moving parts: the robot's arm, carota's jaw, flame throwers, spikes,
+   fans) were left out of the SE export: exported now (on a scratch export the robot's arm took a hit point from Ed;
+   the other hazards not checked). Not seen in the app.
+13. **Not fixed, from the same recording:** mark 2, SE cavedoc's arrival: Ed's B63 (dsg134 == 2) plays state 229 with
+   flag 0x10000 and he slides 13 m down the slope for 5 s with no control (retail's perso 189 lets him go at once). Mark 1,
+   retail sud0 after cavedoc: Doc (HEG_Doc) holds Ed in speech 7 for about 16 s on arrival. Marks 6-13 (SE sud0, SE
+   carota, SpyCarota) not looked at yet.
 
 **2026-12-11 change to Ed's family number (0 -> 1): reverted 2026-12-12.** It "fixed" something never playtested as broken,
 and with it SE guards took two blows and then fell off their arch alive (SE LeCanyon: family 1 is its save points). Ed is

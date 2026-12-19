@@ -4,6 +4,9 @@ Written 2026-11-18 by Claude at the user's request ("I fear we've created a spag
 map (what each file is); this is the analysis: how a frame actually runs, the places where the code knots up, and a
 staged plan. Numbers are measured from the tree on that day; judgements are marked as such.
 
+**Second pass, 2026-12-19:** docs/UNTANGLE.md (what changed since, the knots that grew back, coverage, what is left,
+and a new plan U0-U6). Read it first.
+
 ## 1. A frame, top to bottom
 
 ```

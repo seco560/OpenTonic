@@ -146,6 +146,32 @@ static void hang(const tc_mec_perso *x, const tc_ai_card *card, const tc_ai_sphe
     p->against_wall = (x->dyn->contacts & TC_AI_CONTACT_WALL) != 0;
 }
 
+/* The collide-and-move of the states whose model follows a frame (flight, swimming): the state's ZDM spheres in the
+ * model's axes ax, ay, az, no card. keep_way: FUN_004c3dc3's rule (the flight's). */
+static void posed_move(const tc_mec_perso *x, tc_vec3 ax, tc_vec3 ay, tc_vec3 az, bool keep_way, tc_vec3 v, float dt) {
+    tc_player *p = x->body;
+    tc_ai_sphere_set posed = *x->spheres;
+    tc_vec3 before = v;
+    uint16_t k;
+    for (k = 0; k < posed.count; k++) {
+        tc_vec3 c = x->spheres->spheres[k].center;
+        posed.spheres[k].center = tc_v3_add(tc_v3_add(tc_v3_scale(ax, c.x), tc_v3_scale(ay, c.y)), tc_v3_scale(az, c.z));
+    }
+    if (tc_mec_collide_move(&x->dyn->walk, NULL, p->world, &posed, 0, dt, &p->position, &v) && keep_way &&
+        tc_v3_dot(before, v) <= 0)
+        v = before;
+    p->velocity = v;
+    x->dyn->contacts = tc_mec_walk_contacts(&x->dyn->walk) & 0x1F;
+    p->grounded = (x->dyn->contacts & (TC_AI_CONTACT_GROUND | TC_AI_CONTACT_SLOPE)) != 0;
+    p->against_wall = (x->dyn->contacts & TC_AI_CONTACT_WALL) != 0;
+    p->ground_normal = x->dyn->walk.ground_normal;
+    p->wall_normal = x->dyn->walk.wall_normal;
+    if (p->position.z < p->world->bounds_min.z - 20) { /* fell out of the level (as the other movers; tc_player's) */
+        tc_player_respawn(p);
+        tc_mec_walk_reset(&x->dyn->walk);
+    }
+}
+
 /* The flight's collide-and-move (DNM_IntegrateFly_004ac0da: MEC_CollideMove_004be1bd, no card, flags 0x10, which no
  * response reads): the state's ZDM spheres posed as the model is in flight (tc_mec_fly_model_axes: head first along the
  * velocity, so Ed's head sphere leads and the big body sphere, r 1.2 at his origin, carries him), against the static
@@ -156,23 +182,22 @@ static void hang(const tc_mec_perso *x, const tc_ai_card *card, const tc_ai_sphe
  * sweeps from the pose the last integrator step left). Before 2026-11-14 tc_player's upright capsule against the
  * static world only: he flew through moving platforms. */
 static void fly_move(const tc_mec_perso *x, const tc_ai_card *card, tc_vec3 v, float dt) {
-    tc_player *p = x->body;
-    tc_ai_sphere_set posed = *x->spheres;
-    tc_vec3 ax, ay, az, before = v;
-    uint16_t k;
+    tc_vec3 ax, ay, az;
     tc_mec_fly_model_axes(&x->dyn->fly, card, &ax, &ay, &az);
-    for (k = 0; k < posed.count; k++) {
-        tc_vec3 c = x->spheres->spheres[k].center;
-        posed.spheres[k].center = tc_v3_add(tc_v3_add(tc_v3_scale(ax, c.x), tc_v3_scale(ay, c.y)), tc_v3_scale(az, c.z));
-    }
-    if (tc_mec_collide_move(&x->dyn->walk, NULL, p->world, &posed, 0, dt, &p->position, &v) && tc_v3_dot(before, v) <= 0)
-        v = before;
-    p->velocity = v;
-    x->dyn->contacts = tc_mec_walk_contacts(&x->dyn->walk) & 0x1F;
-    p->grounded = (x->dyn->contacts & (TC_AI_CONTACT_GROUND | TC_AI_CONTACT_SLOPE)) != 0;
-    p->against_wall = (x->dyn->contacts & TC_AI_CONTACT_WALL) != 0;
-    p->ground_normal = x->dyn->walk.ground_normal;
-    p->wall_normal = x->dyn->walk.wall_normal;
+    posed_move(x, ax, ay, az, true, v, dt);
+}
+
+/* The swim's collide-and-move (DNM_IntegrateType1_004abbb8, docs/NOTES.md "Swimming and water, decoded with types": the
+ * same MEC_CollideMove_004be1bd as the flight's, no card, flags 0x10): the state's ZDM spheres posed as the model is
+ * (tc_mec_swim_model_axes). Ed's swim states carry his standing spheres 0.69 lower: his origin is at his hips, his
+ * feet 0.69 below it. Before 2026-12-19 tc_player's upright capsule, its bottom at the origin: on a pool's or river's
+ * bed his drawn body sank up to 0.69 into it (the user: "Ed clips through the bottom"). Port: the response's velocity
+ * as it comes (the flight's FUN_004c3dc3 rule not read for this integrator); not ported: FUN_004a98a0 re-reading the
+ * swim angles from the frame after a hit. */
+static void swim_move(const tc_mec_perso *x, const tc_ai_card *card, tc_vec3 v, float dt) {
+    tc_vec3 ax, ay, az;
+    tc_mec_swim_model_axes(&x->dyn->swim, card, &ax, &ay, &az);
+    posed_move(x, ax, ay, az, false, v, dt);
 }
 
 /* Card type 8 (FUN_004ac62b, request FUN_004af04e; Ed's climb onto a ledge, state 153, and the skier's crash): no forces
@@ -378,10 +403,13 @@ void tc_mec_perso_step(const tc_mec_perso *x, float dt) {
         if (m->mode_count == 0) tc_mec_swim_request(&d->swim, card, 0, m->proposal, dt);
         for (k = 0; k < m->mode_count; k++) tc_mec_swim_request(&d->swim, card, m->modes[k], m->proposal, dt);
         v = tc_mec_swim_velocity(&d->swim, card, x->sectors, x->sector, p->position, v, dt, &d->env_depth);
-        tc_player_move(p, dt, v);
+        if (x->spheres) swim_move(x, card, v, dt);
+        else { /* a swim state without a body (none of Ed's): the capsule */
+            tc_player_move(p, dt, v);
+            d->contacts = player_contacts(p);
+        }
         p->heading = d->swim.heading_lagged + TC_PI / 2; /* the swim heading's front, in tc_player's terms */
         d->card_type = type;
-        d->contacts = player_contacts(p);
         return;
     }
     if (type == 5) {

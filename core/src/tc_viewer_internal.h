@@ -139,5 +139,12 @@ void tcv_debug_frame(tc_viewer *v, float dt);
 /* tc_viewer_particles.c: the particles' ticks (after the frame's update), and their memory. */
 void tcv_update_particles(tc_viewer *v);
 void tcv_free_particles(tc_viewer *v);
+void tcv_update_ripples(tc_viewer *v);
+bool tcv_afterimage_begin(tc_viewer *v);
+void tcv_afterimage_keep(tc_viewer *v, const tc_view_draw *d, int32_t lit_sector);
+bool tcv_afterimage_draw(const tc_viewer *v, uint32_t k, float t, tc_view_draw *out);
+uint32_t tcv_afterimage_count(const tc_viewer *v);
+uint32_t tcv_ripple_count(const tc_viewer *v);
+uint32_t tcv_build_ripples(const tc_viewer *v, float t, tc_particle_vertex *out, uint32_t max);
 
 #endif

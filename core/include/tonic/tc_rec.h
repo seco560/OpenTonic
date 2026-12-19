@@ -191,6 +191,8 @@ typedef struct tc_replay {
     tc_view_draw *sight;
     uint32_t sight_count, sight_room;
     bool sight_kept;
+    tc_view_draw *game_draws;        /* the draw list hashed: without the afterimage's copies (TC_FLAG_AFTERIMAGE) */
+    uint32_t game_draws_cap;
     bool paused;                 /* tc_replay_pause */
     tc_replay_held_view resume;  /* what a resume puts back */
     tc_replay_drift drift;

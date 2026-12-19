@@ -457,7 +457,7 @@ lit. Per draw it picks a D3D6 texture-stage preset (built once in FUN_10012550, 
   SFX_BULLE_ANU, TIRBULLE_ANU); the exact .gpt offset of `DAT_008b99c0` was not pinned down.
 - **sud0:** only Ed and the camera have a source (the camera's is empty; no script of sud0's 325 persos calls 212..223
   but Ed's). No snowflake texture or sprite in sud0's geometry; BNE_Snow1..9A are trapdoor slabs (SUD_TRAP). So no
-  falling snow was found in the particle data. The user (2026-11-04): probably not particles but another kind of script; to look for later. Still unconfirmed: whether the 250-entry pool is the flight trail or footprints (which of Ed's six states it lists, and which sprite DAT_008b99c0 is, would settle it).
+  falling snow was found in the particle data. The user (2026-11-04): probably not particles but another kind of script; to look for later. **Settled 2026-12-19: the flight trail.** Ed's table (his perso +0x3C holder: +0x3C count, +0x40 states, +0x68 offsets, +0xE0 channel pairs, +0x10C the 60 ms timer) lists states 54, 183, 185, 186, 187 and 279 (54 / 183 / 185 are his flight: docs/NOTES.md "Flight"), all on channels 11 / 12 with offset (1.32, 0.58, 0.17). The rest of this note as first written: Still unconfirmed: whether the 250-entry pool is the flight trail or footprints (which of Ed's six states it lists, and which sprite DAT_008b99c0 is, would settle it).
 - Unrelated table found on the way: `0x432f00` (not in the dump) pairs 22 sud0 sector lists ("-sctsud14-sctsud10-
   sctneige-", ...) with (x, y) points: probably the map screen's marker per region.
 

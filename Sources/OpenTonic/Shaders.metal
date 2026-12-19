@@ -65,6 +65,7 @@ struct VertexOut {
     float3 world;            // world position, for fog
     float2 uv2;              // lightmap atlas coordinates; x < 0: none
     float alpha;             // the draw's alpha (DrawParams.ambient.w)
+    float waterDepth;        // under the water effect: how far below the plane, before the lift; else 0
 };
 
 // A baked set's colour; objects without that set keep set 0.
@@ -157,12 +158,14 @@ vertex VertexOut level_vertex(VertexIn in [[stage_in]], constant Uniforms &u [[b
     out.alpha = d.ambient.w;
     out.uv = in.uv + fract(d.scroll * u.time);             // textures repeat, so wrap to keep precision
     out.color = mix(baked(in, u.lightSet), baked(in, u.lightNext), u.lightBlend);  // a change between sets: their lerp
+    out.waterDepth = water ? max(0.0, d.water.x - real.z) : 0.0;
     if (u.lighting == 0) {  // the vertex's light itself (alpha 1); sprites unlit
         float3 n = length(out.normal) > 0.0 ? normalize(out.normal) : float3(0.0);
         out.color = d.billboard != 0 ? float4(1.0)
                   : float4(game_light(out.color, real, n, (d.model * float4(in.centre, 1.0)).xyz, d, u, lights), 1.0);
-        if (water) out.position = underwater_wobble(out.position, real.z - d.water.x, eyeDepth, u);
     }
+    // the water effect is the driver's, not the lighting's: under either option (before 2026-12-19 only the original's)
+    if (water) out.position = underwater_wobble(out.position, real.z - d.water.x, eyeDepth, u);
     return out;
 }
 
@@ -177,11 +180,19 @@ static float3 shade(VertexOut in, constant Uniforms &u) {
     return float3(u.ambient + (1.0 - u.ambient) * l);
 }
 
+// The water effect's tint on the port's earlier look (the original's is in game_light): the same tints on its light
+// factor, the default one added at the original's scale (x 512 / 255) and the Special Edition's multiplied.
+static float3 port_water_tint(float3 l, VertexOut in, constant Uniforms &u) {
+    if (u.lighting == 0 || in.waterDepth <= 0.0) return l;
+    if (u.skyLight.w > 0.5) return l * mix(float3(1.0), float3(0.3, 0.8, 0.2), saturate(in.waterDepth / 2.0));
+    return max(float3(0.0), l + float3(-0.6, -0.3, -0.4) * (512.0 / 255.0) * saturate(in.waterDepth / 7.0));
+}
+
 // Per-triangle lightmaps (bar, death, ...): the atlas texel replaces the baked vertex light, same scale.
 constexpr sampler lightmapSampler(filter::linear, address::clamp_to_edge);
 static float3 light(VertexOut in, constant Uniforms &u, texture2d<float> lightmap) {
-    if (in.uv2.x >= 0.0) return lightmap.sample(lightmapSampler, in.uv2).rgb * u.bakedScale;
-    return shade(in, u);
+    if (in.uv2.x >= 0.0) return port_water_tint(lightmap.sample(lightmapSampler, in.uv2).rgb * u.bakedScale, in, u);
+    return port_water_tint(shade(in, u), in, u);
 }
 
 // The level's linear fog (visual environment), applied to the displayed colour. By view depth, as the original's

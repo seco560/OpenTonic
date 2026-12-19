@@ -741,9 +741,10 @@ def part_zones(d, loc):
     (its object-list scale applied; a turned box by its bounds). The core poses each where the channel showing the
     object is, and not at all while none shows it (2026-11-21: until then they were posed once, at frame 0 of the
     initial animation, so carota's corridor jaw JFR_Machoire_corridor killed Ed passing it wide open). Spheres and
-    boxes only (as zde_prims)."""
+    boxes only (as zde_prims). The Special Edition's too (2026-12-18; until then left out): its hazards are part zones of
+    the same materials (cavedoc's robot's arm 0x12, carota's jaw 0x4, the flame throwers, spikes and fans 0x12)."""
     p = next((x for x in d.persos() + d.spawnables() if x.loc == loc), None)
-    if not p or not p.anim or d.se:
+    if not p or not p.anim:
         return []
     out = []
     for o in sorted(p.physical):

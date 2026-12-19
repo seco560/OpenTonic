@@ -100,12 +100,19 @@ static uint32_t sight_frames;
 static bool track_sight;
 static uint32_t sight_compared, sight_bad;
 
+/* The list the camera's sight reads: without the afterimage's copies (TC_FLAG_AFTERIMAGE; its sight skips them, and
+ * they are made by the draws a frontend happens to ask for, not by the run). */
 static uint64_t hash_list(const tc_view_draw *d, uint32_t n) {
-    const uint8_t *b = (const uint8_t *)d;
-    uint64_t h = 1469598103934665603ull ^ n;
+    uint64_t h = 1469598103934665603ull;
+    uint32_t k, kept = 0;
     size_t i;
-    for (i = 0; i < (size_t)n * sizeof *d; i++) h = (h ^ b[i]) * 1099511628211ull;
-    return h;
+    for (k = 0; k < n; k++) {
+        const uint8_t *b = (const uint8_t *)&d[k];
+        if (d[k].flags & TC_FLAG_AFTERIMAGE) continue;
+        for (i = 0; i < sizeof *d; i++) h = (h ^ b[i]) * 1099511628211ull;
+        kept++;
+    }
+    return h ^ kept;
 }
 
 /* A player's session: uneven dts, keys, the stick, the mouse, doors, a pause, a frame now and then not drawn. */

@@ -1,6 +1,9 @@
 # The barge Doc, met for the first time with the stick: he talks, holding Ed, gives the springs' quest (a new power) and
 # lets him go.
-sud0 power 7  run 1  near IVP_le_doc_barge1 6  run 2
+# 7 m: outside his zone 1 (a 6 m sphere about him, the talk's). Until 2026-12-18 this stood at 6, on the sphere's very
+# edge, and passed because the zones were measured from his placed spot, not from where he is (docs/SE.md "Zones that
+# follow").
+sud0 power 7  run 1  near IVP_le_doc_barge1 7  run 2
 expect ed r 109 109 he_comes_up_free
 near IVP_le_doc_barge1 2  run 90
 expect ed b 87 87 he_is_free_after_the_talk

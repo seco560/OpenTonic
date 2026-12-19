@@ -26,6 +26,7 @@
  *              stick X Y          the move stick (-1..1, y forward)             free               all of the above off
  *              firstperson        first person on / off (the 0 key)
  *              walk X Y S         on foot to X Y, camera behind, for at most S seconds
+ *              walkto P D S       on foot to where P is now, until within D, for at most S seconds
  *              sight P DX DY DZ   first person's look kept on P's place + that  sight off 0 0 0
  *   print      watch W | unwatch W   W: P, ed, game or camera: a line whenever its behaviours, state, hit points ... change
  *              every S            the watched lines every S seconds too (0: changes only)
@@ -37,17 +38,22 @@
  *              cars               custom gameplay's cars (tcx.h): where
  *   state      power MASK         the game's powers (0x... ok)                  value K V          save value K
  *              hp P N             hit points                 dsg P K            dsgvar K, as a float
+ *              move P X Y Z       a cast perso put there, its sector kept (a set-up: where its scripts did not take it)
  *              setdsg P K V       dsgvar K = V (float)         force P B          its normal behaviour made B
  *   check      expect P KEY LOW HIGH WHAT   P's KEY is within LOW .. HIGH, or the run fails (exit 1) though it goes on;
  *                                 WHAT names it (one word). KEY: b r st frame (behaviour, reflex, state, its frame) rest hp active x y z,
  *                                 dsgK, d (how far from Ed along the ground), upz (its drawn z axis's height: 1
  *                                 upright, 0 on its side), light / lightfar / lit (its own light: on, its far, carried
- *                                 by this frame's lights); of any P: sectorN (the degrees scripts turned it), waterN (how
- *                                 far surface N is from its first height)
+ *                                 by this frame's lights), rippling (in the ripple table), afterimage (in the afterimage table); of any P: sectorN (the degrees
+ *                                 scripts turned it), waterN (how far surface N is from its first height), ripples
+ *                                 (the rings on the water), copies (the afterimage's copies)
  * Audits while a recording replays (-r), by environment: PROBE_CLIP=1 (the eye inside a drawn perso, or the near plane
  * in one; PROBE_CLIP_ALL=1 counts see-through ones too), PROBE_CAMCUT=1 (the eye pulled in at once, what lies between).
- * Any run: PROBE_SOUNDS=1 (the sounds each frame starts, custom gameplay's engine pitch and its prompt); a replay:
- * PROBE_TRACK=S (Ed's place, the eye and the moving cars every S seconds).
+ * Any run: PROBE_SOUNDS=1 (the sounds each frame starts, custom gameplay's engine pitch and its prompt); PROBE_RIPPLES=1
+ * (each ring put on the water, with Ed's place and speed); PROBE_AFTERIMAGE=1 (each perso into or out of the
+ * afterimage, with its behaviour); a replay:
+ * PROBE_TRACK=S (Ed's place, the eye and the moving cars every S seconds); PROBE_WATCH="W W ..." (watch these while it
+ * replays, from PROBE_FROM seconds of the session on, PROBE_EVERY as `every`).
  * Exit 0, or 1 with the reason on a command it could not do. */
 #include <ctype.h>
 #include <dirent.h>
@@ -340,8 +346,51 @@ static void show(int32_t w) {
 }
 
 /* After each frame: the watched lines that changed, or all of them on `every`'s beat. */
+/* PROBE_RIPPLES=1: each ring as it is put on the water (tc_viewer_ripples), and Ed's place and the surface's height. */
+static void report_ripples(void) {
+    static float seen[TC_RIPPLE_RINGS];
+    uint32_t k;
+    if (!getenv("PROBE_RIPPLES")) return;
+    for (k = 0; k < TC_RIPPLE_RINGS; k++) {
+        float life = S.v.ripples.life_ms[k];
+        if (life >= 0 && life > seen[k]) {
+            const tc_player *p = player();
+            printf("%7.2f ring %u at (%.2f %.2f %.2f)", S.time, k, (double)S.v.ripples.ring[k].x, (double)S.v.ripples.ring[k].y,
+                   (double)S.v.ripples.ring[k].z);
+            if (p) printf(", ed at (%.2f %.2f %.2f) speed %.2f", (double)p->position.x, (double)p->position.y,
+                          (double)p->position.z, (double)tc_v3_length(p->velocity));
+            printf("\n");
+        }
+        seen[k] = life;
+    }
+}
+
+/* PROBE_AFTERIMAGE=1: each time a perso goes into or out of the afterimage table (PROC 291 / 292 with 1), with its
+ * behaviour then. */
+static void report_afterimage(void) {
+    static bool was_ed;
+    static uint8_t was[4096];
+    const tc_cast *c = tc_viewer_cast(&S.v);
+    const tc_ed_ai *d = tc_viewer_driver(&S.v);
+    uint32_t i;
+    if (!getenv("PROBE_AFTERIMAGE")) return;
+    if (d && d->ai.afterimage != was_ed) {
+        printf("%7.2f afterimage ed %s in B%u\n", S.time, d->ai.afterimage ? "on" : "off", (unsigned)d->ai.normal.behaviour);
+        was_ed = d->ai.afterimage;
+    }
+    for (i = 0; c && i < c->count && i < sizeof was; i++) {
+        const tc_ai_perso *a = c->actors[i].ai;
+        if (!a || a->afterimage == was[i]) continue;
+        printf("%7.2f afterimage perso %u %s in B%u\n", S.time, (unsigned)c->actors[i].entry->id, a->afterimage ? "on" : "off",
+               (unsigned)a->normal.behaviour);
+        was[i] = a->afterimage;
+    }
+}
+
 static void report(void) {
     uint32_t i;
+    report_ripples();
+    report_afterimage();
     bool beat = S.every > 0 && S.frame % (uint32_t)fmaxf(1, roundf(S.every / FRAME)) == 0;
     for (i = 0; i < S.watch_count; i++) {
         char state[160], where[128];
@@ -379,6 +428,13 @@ static void info(int32_t id) {
            e->collide->meets, e->zone_count, e->collide->zde.zone_count);
     printf("  AI: keep_off_main %d removal_guard %d read_only_for_cast %d forces_blocked %u removals_kept %u\n", a->ai->keep_off_main,
            a->ai->removal_guard, a->ai->read_only_for_cast, a->ai->forces_blocked, a->ai->removals_kept);
+    for (s = 0; s < e->zone_count; s++) { /* its ZDD zones (InZone, PROC 80), in its placed axes */
+        uint32_t k;
+        for (k = 0; k < e->zones[s].count; k++)
+            printf("  ZDD zone %u: kind %u (%.2f %.2f %.2f) (%.2f %.2f %.2f)\n", e->zones[s].index, e->zones[s].prims[k].kind,
+                   (double)e->zones[s].prims[k].a.x, (double)e->zones[s].prims[k].a.y, (double)e->zones[s].prims[k].a.z,
+                   (double)e->zones[s].prims[k].b.x, (double)e->zones[s].prims[k].b.y, (double)e->zones[s].prims[k].b.z);
+    }
     for (s = 0; s < e->collide->zde.zone_count; s++) { /* where its zones are now: to aim at with `sight` */
         const tc_zde_zone *z = &e->collide->zde.zones[s];
         uint32_t k;
@@ -613,7 +669,7 @@ static int run_frames(uint32_t n) {
 }
 
 /* Ed on foot to x y (his own steps: what is in the way is in the way), for at most that long. */
-static int walk(float x, float y, float seconds) {
+static int walk(float x, float y, float seconds, float stop) {
     uint32_t i, n = (uint32_t)lroundf(seconds / FRAME);
     char level[sizeof S.level_name];
     memcpy(level, S.level_name, sizeof level);
@@ -621,7 +677,7 @@ static int walk(float x, float y, float seconds) {
     S.walking = true;
     for (i = 0; i < n && !strcmp(S.level_name, level); i++) {
         const tc_player *p = player();
-        if (!p || hypotf(p->position.x - x, p->position.y - y) < 0.15f) break;
+        if (!p || hypotf(p->position.x - x, p->position.y - y) < stop) break;
         if (!frame()) return 0;
     }
     S.walking = false;
@@ -714,6 +770,15 @@ static int expect(int32_t id) {
     } else if (!strncmp(key, "dsg", 3)) v = tc_ai_dsgvar_float(ai, (uint32_t)atoi(key + 3));
     else if (!strncmp(key, "sector", 6)) v = sector_turned((uint32_t)atoi(key + 6));
     else if (!strncmp(key, "water", 5)) v = water_risen((uint32_t)atoi(key + 5));
+    else if (!strcmp(key, "ripples")) { /* the rings on the water now (tc_viewer_ripples), any perso's */
+        uint32_t k;
+        for (k = 0, v = 0; k < TC_RIPPLE_RINGS; k++) v += S.v.ripples.life_ms[k] >= 0;
+    } else if (!strcmp(key, "rippling")) v = ai && ai->ripples; /* in the ripple table (PROC 291 / 292 with 2) */
+    else if (!strcmp(key, "afterimage")) v = ai && ai->afterimage; /* in the afterimage table (PROC 291 / 292 with 1) */
+    else if (!strcmp(key, "copies")) { /* the afterimage's copies now, any perso's */
+        uint32_t k;
+        for (k = 0, v = 0; k < TC_AFTERIMAGE_POOL; k++) v += S.v.afterimage.copy[k].life >= 0;
+    }
     else return fail("expect has no key", key);
     ok = v >= low && v <= high;
     if (!ok) failed_checks++;
@@ -724,10 +789,10 @@ static int expect(int32_t id) {
 
 static int command(const char *cmd) {
     static const struct { const char *name; int args; } arity[] = {
-        {"run", 1}, {"frames", 1}, {"until", 3}, {"place", 3}, {"walk", 3}, {"heading", 1}, {"near", 1}, {"at", 4}, {"face", 1}, {"aim", 1},
+        {"run", 1}, {"frames", 1}, {"until", 3}, {"place", 3}, {"walk", 3}, {"walkto", 3}, {"heading", 1}, {"near", 1}, {"at", 4}, {"face", 1}, {"aim", 1},
         {"hold", 1}, {"release", 1}, {"tap", 1}, {"pulse", 2}, {"stick", 2}, {"free", 0}, {"watch", 1}, {"unwatch", 1},
         {"every", 1}, {"show", 1}, {"info", 1}, {"list", 0}, {"skipped", 0}, {"power", 1}, {"value", 2}, {"hp", 2},
-        {"dsg", 2}, {"setdsg", 3}, {"force", 2}, {"portals", 0}, {"rooms", 0}, {"portal", 1}, {"cars", 0}, {"car", 1},
+        {"dsg", 2}, {"setdsg", 3}, {"force", 2}, {"move", 4}, {"portals", 0}, {"rooms", 0}, {"portal", 1}, {"cars", 0}, {"car", 1},
         {"firstperson", 0}, {"sight", 4}, {"expect", 5}, {"skiaim", 4}};
     uint32_t i;
     int32_t id;
@@ -744,7 +809,15 @@ static int command(const char *cmd) {
         return S.sight > 0 || !strcmp(w, "off") ? 1 : fail("no such perso here", w);
     }
     if (!strcmp(cmd, "run")) return run_frames((uint32_t)lroundf(num() / FRAME));
-    if (!strcmp(cmd, "walk")) { float x = num(), y = num(); return walk(x, y, num()); }
+    if (!strcmp(cmd, "walk")) { float x = num(), y = num(); return walk(x, y, num(), 0.15f); }
+    if (!strcmp(cmd, "walkto")) { /* to where the perso is now, until within d */
+        const tc_cast_actor *a;
+        float d, sec;
+        if (!perso_word(cmd, false, false, &id)) return 0;
+        d = num(), sec = num();
+        if (!(a = actor(id)) || !a->ai) return fail("walkto: not a cast perso", NULL);
+        return walk(a->ai->position.x, a->ai->position.y, sec, d);
+    }
     if (!strcmp(cmd, "frames")) return run_frames((uint32_t)atoi(next()));
     if (!strcmp(cmd, "until")) {
         uint32_t b, n, k;
@@ -905,6 +978,16 @@ static int command(const char *cmd) {
         return 1;
     }
     if (!strcmp(cmd, "force")) { tc_ai_force_behaviour(ai_of(id), (uint16_t)atoi(next())); return 1; }
+    if (!strcmp(cmd, "move")) { /* a cast perso there, its sector kept (a test's set-up: where its scripts did not take it) */
+        tc_cast_actor *a = actor(id);
+        tc_vec3 to;
+        to.x = num(), to.y = num(), to.z = num();
+        if (!a || id == ED) return fail("move takes a cast perso", cmd);
+        a->ai->position = to;
+        a->position_prev = a->ai->position;
+        a->sector.position = a->ai->position;
+        return 1;
+    }
     /* setdsg */
     { uint32_t k = (uint32_t)atoi(next()); tc_ai_dsgvar_set_float(ai_of(id), k, num()); }
     return 1;
@@ -1067,6 +1150,18 @@ static int start_from_recording(const char *path, float seconds) {
     tc_replay_begin(&r, seg, &S.v, false);
     while (before + r.time < seconds && tc_replay_step(&r, &dt)) {
         S.frame++, S.time += dt;
+        if (getenv("PROBE_WATCH") && S.time >= (getenv("PROBE_FROM") ? atof(getenv("PROBE_FROM")) : 0)) {
+            if (!S.watch_count) { /* the words, once: persos of this segment's level */
+                char list[256], *w;
+                snprintf(list, sizeof list, "%s", getenv("PROBE_WATCH"));
+                for (w = strtok(list, " ,"); w && S.watch_count < MAX_WATCH; w = strtok(NULL, " ,")) {
+                    int32_t id = resolve(w, true);
+                    if (id) S.watch[S.watch_count++] = id;
+                }
+            }
+            if (getenv("PROBE_EVERY")) S.every = (float)atof(getenv("PROBE_EVERY"));
+            report();
+        }
         if (getenv("PROBE_CLIP")) clip_audit();
         if (getenv("PROBE_CAMCUT")) cut_audit();
         if (getenv("PROBE_SOUNDS")) sound_audit();

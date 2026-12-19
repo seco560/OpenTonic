@@ -917,6 +917,37 @@ static void read_pzdr(tc_pcol *c, reader *r) {
 
 /* Chunks (tools/ttre/ttlv.py): LEVL, LMAP and LAIS (optional), TEXS, MESH, PRSO, COLL, FLOR, SECT, EDPL and LITE
  * (optional: no sectors, no player, the old lighting only). */
+/* Port: the fix's ripple texture (tc_level.ripple_texture). The .ttlv lists only what the level's own objects use; the
+ * fix's ripple quad is none of them, so its texture goes in here, beside the retail Ed's (the Special Edition's levels
+ * reach the retail textures by another path, "../../Textures/"). */
+static void add_ripple_texture(tc_level *level) {
+    static const char ed[] = "Textures/ed2/", ripple[] = "Effects/TirBulle_anu.png";
+    uint32_t i;
+    level->ripple_texture = -1;
+    for (i = 0; i < level->texture_count; i++) {
+        const char *at = level->textures[i] ? strstr(level->textures[i], ed) : NULL;
+        size_t prefix;
+        char *path, **grown;
+        if (!at) continue;
+        prefix = (size_t)(at - level->textures[i]) + strlen("Textures/");
+        path = (char *)tc_alloc(prefix + sizeof ripple);
+        grown = (char **)tc_alloc(sizeof(char *) * (level->texture_count + 1));
+        if (!path || !grown) {
+            tc_free(path);
+            tc_free(grown);
+            return;
+        }
+        memcpy(path, level->textures[i], prefix);
+        memcpy(path + prefix, ripple, sizeof ripple);
+        memcpy(grown, level->textures, sizeof(char *) * level->texture_count);
+        grown[level->texture_count] = path;
+        tc_free(level->textures);
+        level->textures = grown;
+        level->ripple_texture = (int32_t)level->texture_count++;
+        return;
+    }
+}
+
 tc_result tc_level_load(tc_level *level, const uint8_t *data, size_t size) {
     chunks cs;
     reader rr, *r = &rr;
@@ -1288,6 +1319,7 @@ tc_result tc_level_load(tc_level *level, const uint8_t *data, size_t size) {
         read_chlt(level, r);
         if ((e = chunk_end(r)) != TC_OK) goto fail;
     }
+    add_ripple_texture(level);
     return TC_OK;
 
 fail:

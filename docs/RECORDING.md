@@ -22,7 +22,7 @@ Why it exists: docs/FINDINGS.md item 4.
 | The trail as a table | `core/build/replay csv FILE`, for plots |
 | Does it still play the same | `core/build/replay check [-d DIR] FILE...` |
 | Look closer at a moment | `core/build/probe -r FILE SECONDS COMMAND...`: plays it to that time of the session, then takes over (watch persos, press, place Ed: docs/OVERVIEW.md "The probe") |
-| Keep one as a regression test | copy it to `files/recordings/`: `make -C core replaycheck` runs them all |
+| Keep one as a regression test | copy it to `files/recordings/`: `make -C core replaycheck` (the gate) runs them all. A `NAME.ttrec.keep` beside it lists the segments held to exact (`0-6 8`, `#` comments: say why the others are out; `custom: 9` for one that needs custom gameplay, not held by `make CUSTOM=0`); the rest are listed as not held. The `.ttrec` files are git-ignored (tens of MB each) |
 
 `make -C core replay` builds the tool, and it runs from `core/`. Size: about 37 MB an hour, measured on a 60 s demo run
 at 60 frames a second. Nothing deletes old recordings. A file holds inputs and numbers, nothing of the game's data.
@@ -91,6 +91,8 @@ sound, particle and module-visibility events, per-perso transparency. Not seen o
 - every actor's place, behaviour, state, hit points and activity every 2 s and at marks;
 - sounds, and the story values and lives when they change;
 - every 30th draw, hashes of the draw list and of the frame's values, kept apart so a rendering change reads as one;
+  the draw list without the afterimage's copies (TC_FLAG_AFTERIMAGE, 2026-12-19): an effect like the particles, made by
+  whichever draws a frontend asks for, and recordings from before it still check;
 - the data's identity: converter stamps, and hashes of the files without their stamp and paths, so re-exporting an
   unchanged level doesn't look like new data.
 
@@ -145,6 +147,10 @@ Headless (`make -C core replaycheck`, plus one-off runs):
   build has never run here: syntax-checked only, as this Mac has no glslangValidator to link it. Whether the user's own
   runs replay exact has not been checked with `replay check`.
 - **Mac against Linux:** unmeasured. sinf and friends come from each system's libm.
+- **Build against build (measured 2026-12-19):** a replay is exact only on a core compiled alike. The keeper replays
+  exactly at -O1 and -O2, but drifts on every held segment with `-fno-builtin` or under AddressSanitizer: clang merges
+  a sinf and a cosf of one angle into Apple's `__sincosf_stret`, which rounds differently, and which pairs it merges
+  depends on the code around them. docs/BUGS.md "Audit and water" has the fix (the core's own trig).
 - Recordings made before a format change: `TC_REC_VERSION` refuses them (listed, deletable, not playable). Nothing
   converts old runs: the format is the build's (version 2 since 2026-11-21: the level-saved table, the whole carry,
   the autopilot's doors gone).

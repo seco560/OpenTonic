@@ -10,6 +10,17 @@
 #include "tonic/tc_collision.h"
 #include "tc_prof_hooks.h"
 
+void tc_cast_rules_for(tc_cast_rules *r, uint8_t edition) {
+    bool se = edition == TC_EDITION_SPECIAL;
+    r->removal_guard = !se;
+    r->main_zone_rise = se ? TC_AI_SE_ZONE_RISE : 0;
+    r->pushing = se;
+    r->riders_after_carrier = se;
+    r->keep_off_main = true;
+    r->brisk_speakers = true;
+    r->camera_read_only = true;
+}
+
 bool tc_cast_is_main_id(const tc_cast *c, int32_t id) {
     return id == c->main_id || (c->level && c->level->cast.main_alias && id == c->level->cast.main_alias);
 }
@@ -537,13 +548,12 @@ static tc_result init_actor(tc_cast *c, tc_cast_actor *a) {
     p->active = e->active != 0 && !(e->flags & TC_CAST_SPAWN); /* a template: out until instanced (cast_spawn) */
     p->dead = e->dead != 0;
     p->reinit = e->init_type == TC_CAST_INIT_ON_REMOVAL;
-    p->keep_off_main = !(e->flags & TC_CAST_MAY_FORCE_MAIN);
+    /* the port's switches on this perso, by the level's rules (tc_cast_rules) */
+    p->keep_off_main = c->rules.keep_off_main && !(e->flags & TC_CAST_MAY_FORCE_MAIN);
     p->zones_of = e;
-    p->brisk = (e->flags & TC_CAST_TALK) != 0;
-    /* not for a scene's actors and the spawned (wherever Ed is), nor in the Special Edition: no script of its takes anybody
-     * out for a power alone, so its removals and deactivations are its story's whatever the powers (docs/SE.md "Story") */
-    p->removal_guard = !(e->flags & (TC_CAST_SCENE | TC_CAST_SPAWN | TC_CAST_TALK)) && c->level->edition != TC_EDITION_SPECIAL;
-    p->main_zone_rise = c->level->edition == TC_EDITION_SPECIAL ? TC_AI_SE_ZONE_RISE : 0;
+    p->brisk = c->rules.brisk_speakers && (e->flags & TC_CAST_TALK) != 0;
+    p->removal_guard = c->rules.removal_guard && !(e->flags & (TC_CAST_SCENE | TC_CAST_SPAWN | TC_CAST_TALK));
+    p->main_zone_rise = c->rules.main_zone_rise;
     p->run_mechanics = e->mechanics;
     p->run_animation = e->animation;
     p->radius2 = e->radius2;
@@ -551,6 +561,9 @@ static tc_result init_actor(tc_cast *c, tc_cast_actor *a) {
     p->hit_points_max = p->hit_points_max_init = e->hit_points_max;
     p->position = tc_v3(e->world.m[3], e->world.m[7], e->world.m[11]);
     p->heading = a->heading0;
+    p->zone_placed = true;
+    p->zone_place = p->position;
+    p->zone_heading = p->heading;
     c->rng = c->rng * 1103515245u + 12345u;
     p->rng = c->rng;
     p->time_ms = c->main ? c->main->time_ms : p->time_ms;
@@ -687,7 +700,7 @@ void tc_cast_set_main(tc_cast *c, tc_ai_perso *main) {
             g->ai.dsg = main->other_dsg[k];
             g->model.dsg = o->dsg;
             g->ai.position = main->other_positions[k];
-            g->ai.read_only_for_cast = o->role == 1;
+            g->ai.read_only_for_cast = c->rules.camera_read_only && o->role == 1;
             g->main_other = (int32_t)k;
             break;
         }
@@ -705,6 +718,7 @@ tc_result tc_cast_init(tc_cast *c, const tc_level *l, tc_ai_perso *main) {
     c->globals.inv = d->inv; /* the inventory objects (PROC 142, FUNC 95-97) */
     c->globals.inv_count = d->inv_count;
     c->level = l;
+    tc_cast_rules_for(&c->rules, l->edition);
     c->main = main;
     c->main_id = d->main_actor;
     c->rng = 0xCA57u;
@@ -716,12 +730,13 @@ tc_result tc_cast_init(tc_cast *c, const tc_level *l, tc_ai_perso *main) {
     c->sound_count = (uint32_t *)tc_calloc(d->family_count ? d->family_count : 1, sizeof(uint32_t));
     c->actors = (tc_cast_actor *)tc_calloc(d->count + 1u, sizeof(tc_cast_actor)); /* + the main character's (main_actor) */
     c->by_prso = (int32_t *)tc_calloc(l->perso_count ? l->perso_count : 1, sizeof(int32_t));
+    c->prso_off = (uint8_t *)tc_calloc(l->perso_count ? l->perso_count : 1, 1);
     for (i = 0; i < d->count; i++) if (d->entries[i].id + 1u > c->id_count) c->id_count = d->entries[i].id + 1u;
     for (i = 0; i < d->ghost_count; i++) if (d->ghosts[i].id + 1u > c->id_count) c->id_count = d->ghosts[i].id + 1u;
     c->ghosts = (tc_cast_ghost_perso *)tc_calloc(d->ghost_count ? d->ghost_count : 1, sizeof(tc_cast_ghost_perso));
     if (!c->ghosts) goto oom;
     c->by_id = (int32_t *)tc_calloc(c->id_count ? c->id_count : 1, sizeof(int32_t));
-    if (!c->states || !c->sounds || !c->sound_count || !c->actors || !c->by_prso || !c->by_id) goto oom;
+    if (!c->states || !c->sounds || !c->sound_count || !c->actors || !c->by_prso || !c->prso_off || !c->by_id) goto oom;
     for (i = 0; i <= d->count; i++) { /* their own records (the main character's: his, tc_cast_attach_main) */
         c->actors[i].ai = &c->actors[i].own_ai;
         c->actors[i].dyn = &c->actors[i].own_dyn;
@@ -801,7 +816,7 @@ tc_result tc_cast_init(tc_cast *c, const tc_level *l, tc_ai_perso *main) {
             tc_ai_model_free(&gp->model);
             gp->model.dsg = o->dsg;  /* borrowed: detached before the free */
             gp->ai.position = main->other_positions[gp->main_other];
-            gp->ai.read_only_for_cast = o->role == 1; /* the camera */
+            gp->ai.read_only_for_cast = c->rules.camera_read_only && o->role == 1; /* the camera */
         }
         gp->fix_role = g->fix_role;
         gp->ai.self_id = g->id;
@@ -868,6 +883,7 @@ void tc_cast_free(tc_cast *c) {
     tc_free(c->actors);
     tc_free(c->by_id);
     tc_free(c->by_prso);
+    tc_free(c->prso_off);
     memset(c, 0, sizeof(*c));
 }
 
@@ -1056,12 +1072,13 @@ static void step_actor(tc_cast *c, tc_cast_actor *a, float dt, const tc_sectors 
     }
 }
 
-/* tc_obstacle.mass: a Special Edition walker's (its playing state's card, +4; 0x51b342). Retail's exe has no pushing. */
+/* tc_obstacle.mass: a walker's, where the level's rules push (tc_cast_rules.pushing: its playing state's card, +4;
+ * 0x51b342). */
 static float pushable_mass(const tc_cast *c, const tc_cast_actor *a) {
     const tc_cast_family *f = &c->level->cast.families[a->entry->family];
     uint16_t k = f->cards && a->ai->state < f->state_count ? f->cards[a->ai->state] : 0xFFFF;
     const tc_ai_card *card = k != 0xFFFF ? &c->level->cast.cards[k] : NULL;
-    if (c->level->edition != TC_EDITION_SPECIAL || !card || (card->type != 0 && card->type != 4)) return 0;
+    if (!c->rules.pushing || !card || (card->type != 0 && card->type != 4)) return 0;
     return tc_ai_card_f32(card, 4);
 }
 
@@ -1133,18 +1150,6 @@ static void begin_step(tc_cast *c) {
     }
 }
 
-static void step_pass(tc_cast *c, bool first, float dt, const tc_sectors *s, uint16_t main_sector) {
-    uint32_t i;
-    tc_vec3 main_pos;
-    c->sectors = s;
-    main_pos = main_place(c, &main_sector);
-    for (i = 0; i < c->count; i++)
-        if (((c->actors[i].entry->flags & TC_CAST_RUN_FIRST) != 0) == first) {
-            step_actor(c, &c->actors[i], dt, s, main_sector, main_pos);
-            pose_actor(c, &c->actors[i]);
-        }
-}
-
 /* The persos hung under another (PROC 12 / 13, tc_ai_perso.parent): each moved and turned as its parent was since it was
  * last followed. Port: once, at the tick's end, about the vertical axis (the exe's tree carries the whole matrix; the
  * parents the scripts name only turn about it), in the level's order, so a parent's parent should come first. A walker
@@ -1178,17 +1183,24 @@ static void follow_parents(tc_cast *c) {
 }
 
 /* The exe's order (docs/ENGINE.md "The frame"): the run-first list (0x8c1738, GAM_004287b0: the platforms, lifts,
- * crates) before the dynamic world's walk (GAM_00428550). Port: within each pass in level perso order (the exe walks
- * the list's order, then the tree's). tc_viewer steps the main actor between the two (tc_cast_step_first, his step,
- * tc_cast_step_rest), so what he stands on has moved first; tc_cast_step runs both passes. */
+ * crates) before the dynamic world's walk (GAM_00428550). Port: in level perso order (the exe walks the list's order).
+ * The first part of tc_cast_tick, so what the main character stands on has moved before him. */
 static void keep_alias(tc_cast *c);
 
-void tc_cast_step_first(tc_cast *c, float dt, const tc_sectors *s, uint16_t main_sector) {
+static void step_first(tc_cast *c, float dt, const tc_sectors *s, uint16_t main_sector) {
+    uint32_t i;
+    tc_vec3 main_pos;
     keep_alias(c); /* once, before the first tick */
     c->main_sector = main_sector;
     c->globals.cine.clock_ms += (uint32_t)lroundf(1000 * dt);
     begin_step(c);
-    step_pass(c, true, dt, s, main_sector);
+    c->sectors = s;
+    main_pos = main_place(c, &main_sector);
+    for (i = 0; i < c->count; i++)
+        if (c->actors[i].entry->flags & TC_CAST_RUN_FIRST) {
+            step_actor(c, &c->actors[i], dt, s, main_sector, main_pos);
+            pose_actor(c, &c->actors[i]);
+        }
 }
 
 const tc_mat34 *tc_cast_sector_matrix(const tc_cast *c, uint16_t sector) {
@@ -1196,6 +1208,23 @@ const tc_mat34 *tc_cast_sector_matrix(const tc_cast *c, uint16_t sector) {
     for (i = 0; i < c->moving_sector_count; i++)
         if (c->moving_sectors[i].sector == sector) return &c->moving_sectors[i].world;
     return NULL;
+}
+
+/* This tick's ActivatePerso / DeactivatePerso of persos not in the cast (tc_ai_globals.activation_orders): their
+ * collision and drawing on or off, as GAM_Objinit_004199f0 / 00419a10 set std game +0x18 (activation does nothing to a
+ * dead one). Only those with an obstacle (PCOL) are known by id here; one without any collision is left drawn. */
+static void take_activations(tc_cast *c) {
+    tc_ai_globals *g = &c->globals;
+    uint32_t i;
+    for (i = 0; i < g->activation_order_count; i++) {
+        int32_t id = g->activation_orders[i] < 0 ? -g->activation_orders[i] : g->activation_orders[i];
+        tc_obstacle *ob = tc_obstacles_find(c->obstacles, id);
+        if (!ob || (ob->flags & TC_PCOL_CAST)) continue;
+        if (g->activation_orders[i] > 0 && (ob->flags & TC_PCOL_DEAD)) continue;
+        ob->live = g->activation_orders[i] > 0;
+        if (ob->data->prso < c->level->perso_count) c->prso_off[ob->data->prso] = !ob->live;
+    }
+    g->activation_order_count = 0;
 }
 
 /* The exe's table of moving sectors: this tick's orders (tc_ai_globals.sector_orders), then each record's step, as the
@@ -1306,18 +1335,15 @@ static void move_surfaces(tc_cast *c, float dt, const tc_sectors *s) {
     }
 }
 
-void tc_cast_step_rest(tc_cast *c, float dt, const tc_sectors *s, uint16_t main_sector) {
-    step_pass(c, false, dt, s, main_sector);
-    follow_parents(c);
-    move_sectors(c, dt);
-    move_surfaces(c, dt, s);
-}
-
 /* The exe's frame round the main character (docs/ENGINE.md "The frame"): the run-first list, then the dynamic world's
  * walk in tree order (GAM_00428550), where he is a perso like the others, run at his own place in it. The cast's ids
  * are the walk's positions (level perso k + 1: tools/ttre/cast.py), his main_id: the persos before him run on where he
  * was last tick, those after him on where he is now (each perso measures him when it runs: GAM_0042a680). Until
- * 2026-11-13 he ran between the passes, before all the others (port). */
+ * 2026-11-13 he ran between the passes, before all the others (port). Riding a perso (tc_ai_perso.carried_by), he is
+ * that perso's child in the tree, so he runs right after it: until 2026-12-18 he ran at his own place, before a carrier
+ * of a higher id (all of the Special Edition's, which has no run-first list), and rode a tick behind, sunk into its floor
+ * (SE cavedoc's cage lift: 18-25 cm, which a fast lift's top threw him out of). Where the level's rules say so
+ * (tc_cast_rules.riders_after_carrier: why Retail's are not, yet). */
 /* The main character's actor by its brain (tc_brain.h): a tick, and the sector it is in. */
 static void main_brain_tick(tc_cast *c, float dt) {
     const tc_brain *b = c->main_actor ? &c->main_actor->brain : NULL;
@@ -1334,8 +1360,15 @@ void tc_cast_tick(tc_cast *c, float dt, const tc_sectors *s) {
     uint16_t sector;
     tc_vec3 main_pos;
     uint32_t i;
-    bool stepped = false;
-    tc_cast_step_first(c, dt, s, main_brain_sector(c));
+    bool stepped = false, carrier_ahead;
+    const tc_cast_actor *carrier;
+    int32_t k;
+    step_first(c, dt, s, main_brain_sector(c));
+    /* riding a perso that runs later in the walk, he runs right after it (its child in the exe's tree) */
+    k = c->main && c->main->carried_by > c->main_id && (uint32_t)c->main->carried_by < c->id_count
+            ? c->by_id[c->main->carried_by] : -1;
+    carrier = k >= 0 && (uint32_t)k < c->count ? &c->actors[k] : NULL;
+    carrier_ahead = carrier && !(carrier->entry->flags & TC_CAST_RUN_FIRST) && c->rules.riders_after_carrier;
     TC_PROF_END(TC_PZ_CAST_FIRST, prof);
     prof = TC_PROF_BEGIN();
     c->sectors = s;
@@ -1344,7 +1377,7 @@ void tc_cast_tick(tc_cast *c, float dt, const tc_sectors *s) {
     for (i = 0; i < c->count; i++) {
         tc_cast_actor *a = &c->actors[i];
         if (a->entry->flags & TC_CAST_RUN_FIRST) continue;
-        if (!stepped && a->entry->id > c->main_id) { /* his place in the walk */
+        if (!stepped && a->entry->id > c->main_id && !carrier_ahead) { /* his place in the walk */
             TC_PROF_END(TC_PZ_CAST_REST, prof);
             main_brain_tick(c, dt);
             stepped = true;
@@ -1354,17 +1387,14 @@ void tc_cast_tick(tc_cast *c, float dt, const tc_sectors *s) {
         }
         step_actor(c, a, dt, s, sector, main_pos);
         pose_actor(c, a);
+        if (carrier_ahead && a->entry->id == c->main->carried_by) carrier_ahead = false;
     }
     TC_PROF_END(TC_PZ_CAST_REST, prof);
     if (!stepped) main_brain_tick(c, dt); /* the last of the walk */
     follow_parents(c);
+    take_activations(c);
     move_sectors(c, dt);
     move_surfaces(c, dt, s);
-}
-
-void tc_cast_step(tc_cast *c, float dt, const tc_sectors *s, uint16_t main_sector) {
-    tc_cast_step_first(c, dt, s, main_sector);
-    tc_cast_step_rest(c, dt, s, main_sector);
 }
 
 void tc_cast_set_obstacles(tc_cast *c, struct tc_obstacles *o) {
@@ -1434,6 +1464,10 @@ const tc_cine_camera *tc_cast_shown_camera(const tc_cast *c) {
     if (id <= 0 || (uint32_t)id >= c->id_count || c->by_id[id] < 0 || (uint32_t)c->by_id[id] >= c->count) return NULL;
     p = c->actors[c->by_id[id]].ai;
     return p && p->camera.is_camera ? &p->camera : NULL;
+}
+
+bool tc_cast_perso_off(const tc_cast *c, uint32_t prso) {
+    return c && c->prso_off && c->level && prso < c->level->perso_count && c->prso_off[prso];
 }
 
 const tc_cast_actor *tc_cast_actor_of(const tc_cast *c, uint32_t prso) {
@@ -1595,6 +1629,13 @@ void tc_cast_restart(tc_cast *c) {
         }
     }
     restart_sectors(c);
+    for (i = 0; c->obstacles && i < c->obstacles->count; i++) { /* the persos not in the cast as they were placed */
+        tc_obstacle *ob = &c->obstacles->items[i];
+        if (ob->flags & TC_PCOL_CAST) continue;
+        ob->live = (ob->flags & TC_PCOL_ACTIVE) && !(ob->flags & TC_PCOL_DEAD);
+        if (ob->data->prso < c->level->perso_count) c->prso_off[ob->data->prso] = 0;
+    }
+    c->globals.activation_order_count = 0;
     /* the engine's cinematic camera, as a level starts: no shot's target nor lens outlives the scene that asked for it */
     c->globals.cam_mode = 0, c->globals.cam_perso = c->globals.cam_target = 0, c->globals.cam_focal = 0;
     tc_cine_reset(&c->globals.cine);

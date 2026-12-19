@@ -31,6 +31,8 @@ struct tc_recorder {
     int16_t values[31];
     uint8_t *saves;              /* the level-saved table as the next level finds it (tc_rec_prepare): save_count entries */
     uint32_t save_count, save_room;
+    tc_view_draw *game_draws;    /* the draw list hashed: without the afterimage's copies (game_draws) */
+    uint32_t game_draws_cap;
 };
 
 /* A level-saved table entry in the file: level u32, perso u16, var u16, size u8, bytes[12]. */
@@ -79,6 +81,25 @@ static void hash_output(const tc_viewer *v, const tc_view_draw *draws, uint32_t 
     tc_viewer_frame(v, aspect, &f);
     *draw = tc_hash64(hash_u32(1, count), draws, (size_t)count * sizeof(*draws));
     *frame = tc_hash64(1, &f, sizeof f);
+}
+
+/* The draw list without the afterimage's copies (TC_FLAG_AFTERIMAGE: an effect, as the particles are, not hashed), in
+ * `room` (grown as needed); the list itself when it has none. NULL: out of memory. */
+static const tc_view_draw *game_draws(const tc_view_draw *draws, uint32_t *count, tc_view_draw **room, uint32_t *room_cap) {
+    uint32_t i, n = 0;
+    for (i = 0; i < *count && !(draws[i].flags & TC_FLAG_AFTERIMAGE); i++) {}
+    if (i == *count) return draws;
+    if (*count > *room_cap) {
+        tc_view_draw *b = (tc_view_draw *)tc_alloc((size_t)*count * sizeof *b);
+        if (!b) return NULL;
+        tc_free(*room);
+        *room = b;
+        *room_cap = *count;
+    }
+    for (i = 0; i < *count; i++)
+        if (!(draws[i].flags & TC_FLAG_AFTERIMAGE)) (*room)[n++] = draws[i];
+    *count = n;
+    return *room;
 }
 
 /* ---- samples ---- */
@@ -236,6 +257,7 @@ void tc_recorder_free(tc_recorder *r) {
     flush(r);
     tc_free(r->saves);
     tc_free(r->buf);
+    tc_free(r->game_draws);
     tc_free(r);
 }
 
@@ -424,6 +446,8 @@ void tc_rec_draw(tc_recorder *r, tc_viewer *v, const tc_view_draw *draws, uint32
         head(r, TC_RT_DRAW, 0);
         return; /* goes out with the next frame */
     }
+    draws = game_draws(draws, &count, &r->game_draws, &r->game_draws_cap);
+    if (!draws) count = 0;
     {
         uint64_t draw, frame;
         hash_output(v, draws, count, &draw, &frame);
@@ -606,6 +630,7 @@ void tc_replay_summarize(const tc_replay *r, tc_replay_summary *o) {
 void tc_replay_close(tc_replay *r) {
     tc_free(r->segments);
     tc_free(r->sight);
+    tc_free(r->game_draws);
     memset(r, 0, sizeof *r);
 }
 
@@ -988,6 +1013,8 @@ bool tc_replay_step(tc_replay *r, float *dt) {
                 uint64_t wd, wf, gd, gf;
                 take(&c, &wd, 8);
                 take(&c, &wf, 8);
+                d = game_draws(d, &count, &r->game_draws, &r->game_draws_cap);
+                if (!d) count = 0;
                 hash_output(r->viewer, d, count, &gd, &gf);
                 r->drift.hashes++;
                 if (want != count || wd != gd || wf != gf) {

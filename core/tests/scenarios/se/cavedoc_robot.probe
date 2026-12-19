@@ -1,0 +1,14 @@
+# Doc's cave, the robot's room, the fight's end: the dispenser makes Ed Super Ed; he strikes the robot where it stands;
+# it falls (B5 state 22, B6 state 23), lies (B9 state 24) and, Ed beside it, gives the stick (B10: power 7). It has
+# 0 / 0 hit points in the Special Edition's data: one blow. It passes with the zones of before 2026-12-18 too (the robot
+# is struck where it was placed); its flight from Super Ed is cavedoc_robot_trapped.probe's. Set up, not played: the
+# dispenser's dsg0 (the room's way in sets it).
+cavedoc run 1  setdsg BEM_DistribFin 0 1  near BEM_DistribFin -1.5  face BEM_DistribFin  run 1.5  tap action  run 5
+expect ed dsg0 100 120 super_ed
+aim BEM_RobotTheEnd  stick 0 1  pulse jump 0.4  until BEM_RobotTheEnd 9 40
+pulse jump 0  stick 0 0  aim off
+expect BEM_RobotTheEnd b 9 9 beaten
+expect BEM_RobotTheEnd st 24 24 lying_down
+# Lying, its limbs' collision keeps Ed 1.7 to 2.4 off on most sides; from its +x side he reaches it (as the user's run did)
+run 2  at BEM_RobotTheEnd 4 0 0.3  run 0.5  walkto BEM_RobotTheEnd 0.5 6  run 1
+expect BEM_RobotTheEnd b 10 10 gave_the_stick

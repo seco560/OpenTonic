@@ -1,0 +1,14 @@
+# Doc's cave, the robot's room: the robot chases Ed (B2, Action_Pursuit) until it stands in the slab's zone 1 (DalleCage,
+# 8216): trapped there (B1, states 13 / 14) for five seconds, it flees Super Ed coming into its own zone 2 (B3, then B8).
+# Its zones go where it goes (GAM_ZoneContains_0041f210 takes its live matrix): until 2026-12-18 zone 2 stayed where it
+# was placed, 18 m off, and on the slab it never saw him (the user's playtest of 12-18: the robot "completely broken").
+# Set up, not played: the dispenser's dsg0 (the room's way in sets it); the robot put on the slab (`move`), as its chase
+# takes it there when Ed leads it.
+cavedoc run 1  setdsg BEM_DistribFin 0 1  near BEM_DistribFin -1.5  face BEM_DistribFin  run 1.5  tap action  run 5
+expect ed dsg0 100 120 super_ed
+move BEM_RobotTheEnd 130.17 -274.43 152.7  at BEM_RobotTheEnd -6 0 0.3  face BEM_RobotTheEnd  run 1
+expect BEM_RobotTheEnd b 1 1 trapped
+aim BEM_RobotTheEnd  stick 0 1  run 1.5  stick 0 0  aim off
+expect BEM_RobotTheEnd b 3 3 flees_super_ed
+run 1.5
+expect BEM_RobotTheEnd b 8 8 runs_off

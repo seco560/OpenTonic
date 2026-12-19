@@ -377,6 +377,7 @@ static void update_frame(tc_viewer *v, float dt) {
     tcv_update_portals(v, v->paused ? 0 : dt);
     tcv_update_light(v, v->paused ? 0 : dt); /* the game clock, as Ed's AI */
     tcv_update_particles(v); /* after the game's ticks and the camera: the camera's snow and rain follow it */
+    tcv_update_ripples(v);
     TC_PROF_END(TC_PZ_PORTALS, prof);
     if (!v->paused) v->animation_time += dt * v->animation_speed;
 }
@@ -443,7 +444,7 @@ void tc_viewer_set_game_menu(tc_viewer *v, bool on) {
          * first frame jump): the camera and its zoom stay, and the turn and the rise ease in from rest (tcv_look). A
          * way to turn and to rise first of its own, from where the game is (not the viewer's rng: the transitions draw
          * it). */
-        h = (uint32_t)(v->animation_time * 1000.0f) * 2654435761u ^ v->draw_count * 40503u;
+        h = (uint32_t)(v->animation_time * 1000.0f) * 2654435761u ^ (v->draw_count - v->afterimage.drawn) * 40503u;
         h ^= h >> 15, h *= 2246822519u, h ^= h >> 13;
         v->game_menu = true;
         v->game_menu_time = v->game_menu_hud = 0;

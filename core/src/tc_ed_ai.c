@@ -614,6 +614,7 @@ void tc_ed_ai_step(tc_ed_ai *e, float dt, uint32_t inputs, float stick_x, float 
      * before him next tick (the run-first platforms) read of him through FUNC 54 / COND 37 */
     e->ai.report_high = (e->dyn.walk.report | e->dyn.walk.report_prev) & TC_MEC_ON_PERSO;
     e->ai.standing_on = e->ai.report_high == TC_MEC_ON_PERSO && e->dyn.walk.carrier > 0 ? e->dyn.walk.carrier : 0;
+    e->ai.carried_by = e->dyn.walk.carrier > 0 ? e->dyn.walk.carrier : 0;
     e->placed_seen = e->player->placed; /* its own teleports reset as they go */
     if (w) w->solid = NULL;
     e->stepping = false;

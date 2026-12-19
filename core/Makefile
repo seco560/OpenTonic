@@ -14,7 +14,9 @@
 #                      of it must let him go (tests/forcecheck.c; tools/ttre/cast.py KEPT_OFF_MAIN)
 #   make particlecheck -> particles (tc_particles.h): Totalski's snow, Land's rain, marmite's spray fill and stay in their fields
 #   make movecheck  -> what each level perso does with Ed near it: rows to diff between builds (docs/ENGINE.md "Perso motion")
-#   make replaycheck -> sessions recorded and replayed headless, then any keepers in ../files/recordings (docs/RECORDING.md)
+#   make tapecheck  -> the original game's demo tapes (tc_tape.h) played on their levels (needs ../files/out/demos)
+#   make replaycheck -> sessions recorded and replayed headless, then any keepers in ../files/recordings, each held to
+#                      exact on the segments its NAME.ttrec.keep lists (docs/RECORDING.md)
 #   make hudcheck   -> the game's HUD (tc_hud.h): its data, Totalski's start text and clock, the standard HUD, the inventory
 #   make debugcheck -> the debug menu (tc_debug.h) on sud0: its moves, a power switched off, reload, a replay
 #   make soundcheck -> 3D sound (tc_sound.h): the exe's maths on hand-worked cases, sud0's SND3 data, a perso heard, the mixer (tc_mixer.h)
@@ -52,7 +54,7 @@ SRC := $(wildcard src/*.c) $(wildcard src/custom/*.c)
 endif
 OBJ := $(SRC:src/%.c=$(BUILD)/%.o)
 
-all: lib $(BUILD)/playcheck $(BUILD)/aicheck $(BUILD)/mechcheck $(BUILD)/crashcheck $(BUILD)/skicheck $(BUILD)/viewcheck $(BUILD)/portalcheck $(BUILD)/sectorcheck $(BUILD)/camcheck $(BUILD)/castcheck $(BUILD)/forcecheck $(BUILD)/movecheck $(BUILD)/replaycheck $(BUILD)/debugcheck $(BUILD)/hudcheck $(BUILD)/soundcheck $(BUILD)/menucheck $(BUILD)/perfcheck $(BUILD)/replay $(BUILD)/probe $(BUILD)/particlecheck
+all: lib $(BUILD)/playcheck $(BUILD)/aicheck $(BUILD)/mechcheck $(BUILD)/crashcheck $(BUILD)/skicheck $(BUILD)/viewcheck $(BUILD)/portalcheck $(BUILD)/sectorcheck $(BUILD)/camcheck $(BUILD)/castcheck $(BUILD)/forcecheck $(BUILD)/movecheck $(BUILD)/replaycheck $(BUILD)/debugcheck $(BUILD)/hudcheck $(BUILD)/soundcheck $(BUILD)/menucheck $(BUILD)/perfcheck $(BUILD)/replay $(BUILD)/probe $(BUILD)/particlecheck $(BUILD)/tapecheck
 lib: $(BUILD)/libtoniccore.a
 
 # Makefile: a change of flags (as -ffp-contract) rebuilds everything.
@@ -221,7 +223,7 @@ menucheck: $(BUILD)/menucheck
 	$(BUILD)/menucheck ../files/out/ttlv
 
 # The gate. Each check runs whatever the others did; a red line names its log.
-GATE := check probecheck storycheck storycheck-se mechcheck aicheck crashcheck skicheck viewcheck portalcheck sectorcheck camcheck castcheck forcecheck movecheck replaycheck debugcheck hudcheck soundcheck menucheck particlecheck
+GATE := check probecheck storycheck storycheck-se mechcheck aicheck crashcheck skicheck viewcheck portalcheck sectorcheck camcheck castcheck forcecheck movecheck replaycheck debugcheck hudcheck soundcheck menucheck particlecheck tapecheck
 checkall: all
 	@mkdir -p $(BUILD)/logs; failed=""; \
 	for t in $(GATE); do \

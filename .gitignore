@@ -16,3 +16,4 @@ DerivedData/
 /files/sources/*
 !/files/sources/README.md
 /tools/bin
+/files/recordings/*.ttrec

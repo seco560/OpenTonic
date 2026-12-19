@@ -79,7 +79,7 @@ the hook for it.
 ## The port today
 - **tc_cast (core/src/tc_cast.c)** is the loop for the level's persos: the always-awake list and the sector /
   activity marks decide who is awake (.ttlv CAST flags 4 and 8, tools/ttre/cast.py). Each tick (`tc_cast_tick`, from
-  tc_main_tick) runs the run-first persos (`tc_cast_step_first`), then the dynamic world's walk with Ed (the main
+  tc_main_tick) runs the run-first persos (its `step_first`), then the dynamic world's walk with Ed (the main
   character's step) at his own place in it, as the exe's frame does (**read**; the run-first pass in level perso order:
   **port**, the exe walks that list's own order). An actor's sector follows it through the portals when its mechanics
   move it (`tc_sector_move`, GAM_0042c810).
@@ -945,6 +945,33 @@ the Special Edition exe's exports (tools/exe/se_ai_map.tsv: what ai.load_names s
   (`0x48cc20`: the perso into or out of three 4-slot effect tables, `GAM_004145f0` (position and velocity: a splash),
   `GAM_00414980`, `GAM_004142b0`; drawn as particles and quads by `GAM_00414170` / `GAM_00414330`); PROC 126-128
   (perso lights), FUNC 111 `Func_ColorRGB` (carota's lightning, north's torches).
+  - **Mode291 / 292, read 2026-12-19** (not ported; docs/BUGS.md "Audit and water"). The argument picks the table
+    (291 adds the perso, 292 takes it out). All are drawn by the frame right after the world (0x428e4d: `GAM_004149f0`,
+    `0x414910`, `GAM_00414330`, `GAM_00414170`, then `GAM_00413fc0`'s trail and `0x415020`).
+    - **1, the afterimage** (`DAT_008b99b0`, 4 slots; `GAM_004149f0`, stepped from the frame draw at 0x428e4d next to
+      the ripples; **ported 2026-12-19**, core/src/tc_viewer_afterimage.c): each frame, a copy of each of the perso's
+      channel objects (p3d +0x164 list, kinds 0xB / 0x14) as posed now goes into a pool of 200, at the object's
+      transparency x 0.769 (`DAT_004d2090`), halved each frame (`DAT_004d2084`), kept 6 frames (`DAT_004d9f88` 6, counted
+      down to -1; a copy is drawn 6 times: 0.769 .. 0.024 of the part's), the free entry searched downwards from 199
+      each frame and entry 0 never taken (`0 < i`); drawn with the LOD distance scale `DAT_004de1b4` at 0 (the farthest
+      LOD). Ed turns it on in about 20 behaviours and the falling reflex R33, and off in many more (dsg11 keeps whether
+      it is on). GAM_00433d80 also adds and removes table entries, from a recorded stream (the demos).
+    - **2, the ripples** (`DAT_008a39e0`, 4 slots of {perso, timer ms}; `GAM_00414330`; **ported 2026-12-19**,
+      core/src/tc_viewer_ripples.c, drawn as one more particle batch): when a slot's timer runs out
+      and `GAM_0041df90` finds the perso's state's water sample point 6 (the feet) in water and point 1 (the head) out,
+      a mark goes into a pool of 30 (`DAT_008b99e0`, 0x10 each) at the perso's x, y and the water's surface (origin z
+      + its depth - `DAT_004d2188`) + 0.05, life 1500 ms. The next one comes after 700 ms below an average speed (0.5 s,
+      `GAM_0042b5b0`) of 0.6, 100 ms above 4, else 200. A mark is a flat square (the geometric object `DAT_008ba080`,
+      read at level load by `SNA_0045ab10` from the level's .gpt, 23,568 bytes in on sud0: the reads after it fill the
+      file to its end; a 4-vertex square of half size 1 with uvs 0..1 and the texture `EFFECTS/TIRBULLE_ANU.TGA`, a faint
+      white ring; the next pointer, `DAT_008ba07c`, is a sprite of SFX_BULLE_ANU and `DAT_008b99c0` the flight trail's
+      SFX_FLYBEHIND_ANU) of half size 1.5 - 1.25 f and
+      alpha 255 f, f = life x 0.000666, so it grows from 0.25 to 1.5 as it fades; drawn by `FUN_00446050` (mask
+      0xF7FBFFF7). Ed's B63 (every level start) turns it on, and no script of his turns it off. Port: stepped with the
+      game's ticks (the exe: per drawn frame by its milliseconds); the speed is the distance over the last 0.5 s of his
+      places (the exe averages the dynamics' velocities); the texture is added to every level's list at load
+      (tc_level.ripple_texture), as no .ttlv lists it.
+    - 0 (`GAM_004145f0`, "position and velocity: a splash") and 3 (`GAM_00414050`): Ed never uses them.
 - **Open, read as far as here:**
   - PROC 12 / 13 `SetParent`: **ported 2026-12-10** ("Hanging a perso under another" below). PROC 14: no retail user.
   - PROC 23 (`GAM_00424320`: std game +0x26 := n): how a moving perso is collided with: not 0, others meet it at last

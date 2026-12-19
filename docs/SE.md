@@ -172,6 +172,18 @@ Unread: where the SE's own Ed rests on that floor (his mechanics may hold him a 
 core/tests/scenarios/se/sud0_cave_lift.probe (storycheck-se: the lift starts, Ed rides it to z -6.7, walks off to the cave
 door at -15.1). SE forcecheck is as it was (sud0's 8203 red before and after).
 
+## Zones that follow, part zones, riders (2026-12-18)
+
+**Read:** the exe tests a ZDD zone (COND 13 / 15, PROC 80) in the perso's live matrix (`GAM_ZoneHolds_00420280` ->
+`GAM_ZoneContains_0041f210`, the matrix from `GAM_ZdxStuff_0041fe60`). The port took the placement's inverse once, so a
+perso's zones stayed where it was placed: cavedoc's robot never saw Super Ed once it had moved (docs/BUGS.md SE #12). Now
+the zones follow the perso's place and heading (tc_ai.c `zdd_holds`, `zone_place`); in both editions. The SE's part
+zones (ZDE zones on channel objects, ai.py `part_zones`) are exported as retail's are.
+**Port choice, from the exe's tree walk:** the cast runs a rider (the main actor on a carrier) right after its carrier,
+as the exe walks a carried perso as its carrier's child (tc_cast_tick), on SE levels only: on Retail's it changed
+Ed's rides in the user's replay (retail sud0 and cavedoc drifted), which are played and accepted, so left for the user; and ActivatePerso / DeactivatePerso of a perso
+not in the cast switch its collision and drawing (`activation_orders`: the cavedoc cage's hatch plates).
+
 ## Converting with one game or both (2026-11-05)
 
 `tools/convert_files.sh` detects each game in `files/sources`: retail (`GAMEDATA` complete; a partial copy is an

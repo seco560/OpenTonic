@@ -49,12 +49,15 @@ static void frame(tc_viewer *v, float dt) {
     for (i = 0; i < count; i++) any_water |= d[i].underwater != 0;
     last_ed_draws = 0;
     for (i = 0; i < count; i++)
-        if (d[i].mesh >= v->ed_first && d[i].mesh < v->ed_first + v->level->ed.part_count) last_ed_draws++;
+        if (d[i].mesh >= v->ed_first && d[i].mesh < v->ed_first + v->level->ed.part_count &&
+            !(d[i].flags & TC_FLAG_AFTERIMAGE)) /* his afterimage's copies (tc_viewer_afterimage) are not him */
+            last_ed_draws++;
     for (i = 0; i < count && !bad; i++) {
         const tc_mesh *m = tc_viewer_mesh(v, d[i].mesh);
         int transparent = (d[i].flags & TC_FLAG_TRANSPARENT) != 0 || d[i].alpha < 1; /* a perso's fade: blended */
-        /* the viewer adds WATER and MIRRORED, and drops ONE_SIDED on billboards (tc_viewer_draw.c add_draw) */
-        const uint32_t viewer_set = TC_FLAG_WATER | TC_FLAG_MIRRORED | TC_FLAG_ONE_SIDED;
+        /* the viewer adds WATER and MIRRORED, and drops ONE_SIDED on billboards (tc_viewer_draw.c add_draw); AFTERIMAGE
+         * on the afterimage's copies */
+        const uint32_t viewer_set = TC_FLAG_WATER | TC_FLAG_MIRRORED | TC_FLAG_ONE_SIDED | TC_FLAG_AFTERIMAGE;
         if (!m || m->index_count == 0 || (d[i].flags & ~viewer_set) != (m->surface.flags & ~viewer_set) ||
             transparent != (i >= opaque)) bad = 1;
         if (m && (d[i].flags & TC_FLAG_ONE_SIDED) != ((m->surface.flags & TC_FLAG_BILLBOARD) ? 0 : (m->surface.flags & TC_FLAG_ONE_SIDED)))
@@ -138,7 +141,7 @@ static void light_scenario(const char *dir, const char *name) {
     uint8_t *data;
     tc_level level;
     tc_viewer v;
-    tc_viewer_desc desc;
+    tc_viewer_desc desc = {0};
     float t, first_change = -1, longest = 0, blend_start = -1;
     uint32_t start, changes = 0, flashes = 0, prev, wrong_next = 0, still;
     int blends = 0;
@@ -221,7 +224,7 @@ static void sector_scenario(const char *dir) {
     uint8_t *data, *ai;
     tc_level level;
     tc_viewer v;
-    tc_viewer_desc desc;
+    tc_viewer_desc desc = {0};
     uint32_t all, near, alone, i, total = 0, changes = 0;
     uint16_t last;
     snprintf(path, sizeof(path), "%s/sud0.ttlv", dir);
@@ -289,7 +292,7 @@ static void se_scale_level(const char *dir, const char *name) {
     size_t size, ai_size = 0;
     tc_level level;
     tc_viewer v;
-    tc_viewer_desc desc;
+    tc_viewer_desc desc = {0};
     float worst = 0;
     int f;
     snprintf(path, sizeof(path), "%s/../se/ttlv/%s.ttlv", dir, name);
@@ -341,7 +344,7 @@ static void portal_scenario(const char *dir) {
     tc_level sud0, bar;
     tc_ai_model model;
     tc_viewer v, w;
-    tc_viewer_desc desc;
+    tc_viewer_desc desc = {0};
     tc_viewer_carry carry;
     tc_view_overlay o;
     const tc_viewer_carry *pending = NULL;
@@ -481,7 +484,7 @@ static void se_ski_scenario(const char *dir) {
     uint8_t *data, *ai;
     tc_level level;
     tc_viewer v;
-    tc_viewer_desc desc;
+    tc_viewer_desc desc = {0};
     tc_ai_model m;
     float at[8][3];
     uint32_t k, nz = 0, i, swaps = 0, linked = 1;
@@ -612,7 +615,7 @@ static void cull_scenario(const char *dir) {
     uint8_t *data;
     tc_level level;
     tc_viewer v;
-    tc_viewer_desc desc;
+    tc_viewer_desc desc = {0};
     float *box;
     uint8_t *have;
     uint32_t frames = 0, bad = 0, wrong_order = 0, dropped = 0, dropped_before = 0, partial = 0, whole = 0, tris_whole = 0,
@@ -816,7 +819,7 @@ static int occlusion_level(const char *dir, const char *name, occ_script script,
     uint8_t *data, *ai;
     tc_level level;
     tc_viewer v;
-    tc_viewer_desc desc;
+    tc_viewer_desc desc = {0};
     float *kept, *left;
     double tris_before = 0, tris_after = 0, hidden = 0, cells = 0, occluders = 0;
     uint32_t order_wrong = 0, level_changed = 0;
@@ -941,7 +944,7 @@ static void car_ride_scenario(const char *dir) {
     uint8_t *data, *ai;
     tc_level level;
     tc_viewer v;
-    tc_viewer_desc desc;
+    tc_viewer_desc desc = {0};
     const tcx_vehicle *car;
     tc_vec3 start, spot = {0, 0, 0}, car0, ed_end;
     uint64_t h = 0xcbf29ce484222325ull, part[5] = {h, h, h, h, h}; /* on foot before, hop in, driving, hop out, after */
@@ -1042,7 +1045,7 @@ static void ride_scenario(const char *dir) {
     uint8_t *data, *ai;
     tc_level level;
     tc_viewer v;
-    tc_viewer_desc desc;
+    tc_viewer_desc desc = {0};
     const struct tc_obstacles *os;
     struct tc_obstacle *ob;
     tc_player *p;
@@ -1097,7 +1100,7 @@ static bool open_level(const char *dir, const char *name, tc_level *level, tc_vi
     char path[1024];
     size_t size, ai_size = 0;
     uint8_t *data, *ai;
-    tc_viewer_desc desc;
+    tc_viewer_desc desc = {0};
     snprintf(path, sizeof(path), "%s/%s.ttlv", dir, name);
     if (!(data = read_file(path, &size)) || tc_level_load(level, data, size) != TC_OK) { free(data); return false; }
     free(data);
@@ -1277,7 +1280,7 @@ static bool transit_open(const char *dir, tc_level *level, tc_viewer *v) {
     char path[1024];
     size_t size, ai_size = 0;
     uint8_t *data, *ai;
-    tc_viewer_desc desc;
+    tc_viewer_desc desc = {0};
     snprintf(path, sizeof(path), "%s/Transit.ttlv", dir);
     if (!(data = read_file(path, &size)) || tc_level_load(level, data, size) != TC_OK) { free(data); return false; }
     free(data);
@@ -1410,7 +1413,7 @@ static void guide_scenario(const char *dir) {
     uint8_t *data, *ai;
     tc_level level;
     tc_viewer v;
-    tc_viewer_desc desc;
+    tc_viewer_desc desc = {0};
     const struct tc_obstacles *os;
     struct tc_obstacle *ob;
     const tc_perso_ways *pw;
@@ -1513,7 +1516,7 @@ static void shoot_scenario(const char *dir) {
     uint8_t *data, *ai;
     tc_level level;
     tc_viewer v;
-    tc_viewer_desc desc;
+    tc_viewer_desc desc = {0};
     const tc_cast *c;
     const tc_cast_actor *guard = NULL, *bee = NULL;
     tc_player *p;
@@ -1565,7 +1568,7 @@ static void shoot_scenario(const char *dir) {
 
 /* A fresh viewer on an already loaded level, playing. */
 static bool open_viewer(tc_viewer *v, tc_level *level, const char *name, const uint8_t *ai, size_t ai_size) {
-    tc_viewer_desc desc;
+    tc_viewer_desc desc = {0};
     memset(&desc, 0, sizeof(desc));
     desc.level = level;
     desc.ai_data = ai;
@@ -1765,7 +1768,7 @@ static void scene_scenario(const char *dir) {
     uint8_t *data, *ai;
     tc_level level;
     tc_viewer v;
-    tc_viewer_desc desc;
+    tc_viewer_desc desc = {0};
     const tc_cast *c;
     const tc_cast_actor *speaker = NULL;
     const tc_viewer_carry *pending = NULL;
@@ -1862,7 +1865,7 @@ static void hint_scenes_scenario(const char *dir) {
         uint8_t *data, *ai;
         tc_level level;
         tc_viewer v;
-        tc_viewer_desc desc;
+        tc_viewer_desc desc = {0};
         const tc_cast *c;
         const tc_cast_actor *speaker = NULL;
         const tc_viewer_carry *pending = NULL;
@@ -1951,7 +1954,7 @@ int main(int argc, char **argv) {
     uint8_t *data, *ai;
     tc_level level;
     tc_viewer v;
-    tc_viewer_desc desc;
+    tc_viewer_desc desc = {0};
     tc_vec3 a, b, exit_cam;
     float fov;
 

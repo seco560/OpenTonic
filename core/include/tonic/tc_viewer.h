@@ -38,8 +38,8 @@ typedef struct tc_view_draw {
     uint32_t first_index, index_count;
     tc_mat4 model;
     float ambient[3], diffuse[3]; /* the surface's material (tc_surface), for TC_VL_GAME */
-    /* TC_VL_GAME: drawn under the water effect (the shaders' underwater tint and wobble, GLIGLOU_00442ce0 / 00442ae0)
-     * below the plane z = water_z; 0: not. See TC_VIEW_UNDERWATER_ALL. */
+    /* Drawn under the water effect (the shaders' lift, underwater tint and wobble, GLIGLOU_00442da0 / 00442ce0 /
+     * 00442ae0) below the plane z = water_z, under either lighting option; 0: not. See TC_VIEW_UNDERWATER_ALL. */
     uint32_t underwater;
     float water_z;
     /* TC_VL_GAME: lights of this draw alone, after the frame's: tc_view_frame.lights[light_count + light_first ..],
@@ -230,6 +230,43 @@ typedef struct tc_viewer_shot {
     tc_vec3 scripts_eye, scripts_from, scripts_place;
     float scripts_t, scripts_time;
 } tc_viewer_shot;
+
+/* The ripples round persos in water (tc_viewer_ripples.c; docs/ENGINE.md "Mode291 / 292": GAM_00414330): the exe's
+ * table of 4 persos (tc_ai_perso.ripples) and its pool of 30 rings, stepped with the game's ticks and drawn with the
+ * particles (tc_viewer_particles). */
+#define TC_RIPPLE_SLOTS 4
+#define TC_RIPPLE_RINGS 30
+#define TC_RIPPLE_TRAIL 16 /* places a tick apart: 0.5 s back, the average speed (GAM_0042b5b0) */
+typedef struct tc_viewer_ripples {
+    bool started;
+    uint32_t tick;                        /* the game's tick_serial last seen */
+    const struct tc_ai_perso *perso[TC_RIPPLE_SLOTS]; /* NULL: free */
+    float timer_ms[TC_RIPPLE_SLOTS];      /* to the next ring (-1 when put in: at once) */
+    tc_vec3 trail[TC_RIPPLE_SLOTS][TC_RIPPLE_TRAIL];
+    uint32_t trail_count[TC_RIPPLE_SLOTS], trail_next[TC_RIPPLE_SLOTS];
+    tc_vec3 ring[TC_RIPPLE_RINGS];        /* its centre, on the surface */
+    float life_ms[TC_RIPPLE_RINGS];       /* 1500 down to 0; < 0: free */
+} tc_viewer_ripples;
+
+/* The afterimage (tc_viewer_afterimage.c; docs/ENGINE.md "Mode291 / 292": GAM_004149f0): each game tick, a copy of each
+ * part a perso in it (tc_ai_perso.afterimage) is drawn with, as posed then, into a pool of 200 (the exe's, entry 0
+ * never used), at its alpha x 0.769, halved each tick and kept 6 ticks. */
+#define TC_AFTERIMAGE_POOL 200
+#define TC_AFTERIMAGE_LIFE 6
+typedef struct tc_viewer_afterimage_copy {
+    tc_view_draw draw;  /* as add_draw made it (its lights refreshed when drawn) */
+    int32_t lit_sector; /* the sector whose characters' lights it had; -1 none */
+    float alpha;        /* its alpha now (the part's x 0.769, halved each tick) */
+    int32_t life;       /* TC_AFTERIMAGE_LIFE - 1 down to 0; < 0: free */
+} tc_viewer_afterimage_copy;
+typedef struct tc_viewer_afterimage {
+    bool started;
+    uint32_t tick;      /* the game's tick_serial last seen */
+    bool keeping;       /* build_draws: this perso's draws are copied (it is in the table and a tick has passed) */
+    uint32_t next;      /* the pool's entry the next copy is looked for from, down (199 each tick) */
+    uint32_t drawn;     /* copies in the last draw list */
+    tc_viewer_afterimage_copy copy[TC_AFTERIMAGE_POOL];
+} tc_viewer_afterimage;
 
 typedef struct tc_viewer_light tc_viewer_light; /* private: the light persos' AI */
 typedef struct tc_viewer_tape tc_viewer_tape;   /* private: an original demo tape in progress (tc_viewer_play_tape) */
@@ -424,7 +461,9 @@ typedef struct tc_viewer {
     uint32_t particle_tick;
     tc_particle_vertex *particle_vertices;
     uint32_t particle_capacity;
-    tc_particle_batch particle_batches[TC_PARTICLE_MAX_BATCHES];
+    tc_particle_batch particle_batches[TC_PARTICLE_MAX_BATCHES + 1]; /* + the ripples' */
+    tc_viewer_ripples ripples;
+    tc_viewer_afterimage afterimage;
 } tc_viewer;
 
 /* Sets up the start camera (the middle of the level), the play session (with Ed's AI when ai_data loads) and

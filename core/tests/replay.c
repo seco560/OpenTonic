@@ -4,7 +4,12 @@
  *   replay csv FILE                  the trail, one row per sample: for plots and for reading a run
  *   replay check [-d DIR] FILE...    runs each recording headless against the levels in DIR (default ../files/out/ttlv;
  *                                    Special Edition levels from DIR/../se/ttlv) and says where it left the recorded
- *                                    run. Exit 1 on any drift, 2 on a level or file it could not run. */
+ *                                    run. Exit 1 on any drift, 2 on a level or file it could not run.
+ *                                    FILE.keep beside a recording (a keeper in ../files/recordings) lists the segments
+ *                                    to hold to exact: numbers and ranges ("0-6 8"), '#' to the line's end a comment
+ *                                    (say why the others are out). The others are listed as not held, and not run.
+ *                                    A line "custom: 9" names segments that need custom gameplay (a car, Liberty
+ *                                    City): held too, but not in a build without it (make CUSTOM=0). */
 #include <ctype.h>
 #include <dirent.h>
 #include <stdio.h>
@@ -252,17 +257,70 @@ static int check_segment(tc_replay *r, uint32_t i, const char *dir) {
     return result;
 }
 
+/* The segments PATH.keep holds (held[i]), or all of them without one; custom[i]: held only with custom gameplay built
+ * in. false on a word it can't read. */
+static bool read_keep(const char *path, bool *held, bool *custom, uint32_t count, bool *has_keep) {
+    char name[700], line[256];
+    FILE *f;
+    uint32_t i;
+    snprintf(name, sizeof name, "%s.keep", path);
+    *has_keep = (f = fopen(name, "r")) != NULL;
+    for (i = 0; i < count; i++) held[i] = !*has_keep, custom[i] = false;
+    if (!f) return true;
+    while (fgets(line, sizeof line, f)) {
+        char *at = line, *end;
+        bool needs_custom = false;
+        if ((end = strchr(line, '#'))) *end = 0;
+        while (*at == ' ' || *at == '\t') at++;
+        if (!strncmp(at, "custom:", 7)) needs_custom = true, at += 7;
+        for (;;) {
+            unsigned long a, b;
+            while (*at == ' ' || *at == '\t' || *at == '\n' || *at == '\r') at++;
+            if (!*at) break;
+            a = b = strtoul(at, &end, 10);
+            if (end == at) { printf("%s: can't read \"%s\"\n", name, at); fclose(f); return false; }
+            at = end;
+            if (*at == '-') {
+                b = strtoul(++at, &end, 10);
+                if (end == at || b < a) { printf("%s: bad range\n", name); fclose(f); return false; }
+                at = end;
+            }
+            for (; a <= b && a < count; a++) held[a] = true, custom[a] = needs_custom;
+        }
+    }
+    fclose(f);
+    return true;
+}
+
 static int check(const char *path, const char *dir) {
     tc_replay r;
     uint8_t *data;
     uint32_t i;
     int worst = 0;
+    bool *held, *custom, has_keep;
     if (!open_file(path, &r, &data)) return 2;
     printf("%s: %u levels, %s\n", path, r.segment_count, ending(&r));
-    for (i = 0; i < r.segment_count; i++) {
-        int e = check_segment(&r, i, dir);
+    held = (bool *)malloc(r.segment_count ? r.segment_count : 1);
+    custom = (bool *)malloc(r.segment_count ? r.segment_count : 1);
+    if (!held || !custom || !read_keep(path, held, custom, r.segment_count, &has_keep)) worst = 2;
+    for (i = 0; worst < 2 && i < r.segment_count; i++) {
+        int e;
+        if (!held[i]) {
+            printf("  [%u] %s%s: not held (%s.keep)\n", i, r.segments[i].level, r.segments[i].edition ? " (SE)" : "", path);
+            continue;
+        }
+#ifdef TC_NO_CUSTOM
+        if (custom[i]) {
+            printf("  [%u] %s%s: not held in a build without custom gameplay (%s.keep)\n", i, r.segments[i].level,
+                   r.segments[i].edition ? " (SE)" : "", path);
+            continue;
+        }
+#endif
+        e = check_segment(&r, i, dir);
         if (e > worst) worst = e;
     }
+    free(held);
+    free(custom);
     tc_replay_close(&r);
     free(data);
     return worst;

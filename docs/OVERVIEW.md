@@ -2,7 +2,8 @@
 
 A one-page map, written 2026-11-11 for the reader who wants the whole picture before the details. Every part has its own
 longer document; they are named as they come up. What works and what does not is in docs/STATUS.md. How a frame runs,
-where the code is tangled and a plan to untangle it: docs/ARCHITECTURE.md (2026-11-18).
+where the code is tangled and a plan to untangle it: docs/ARCHITECTURE.md (2026-11-18). Its second pass, with coverage and
+what is left for both editions: docs/UNTANGLE.md (2026-12-19).
 
 ## Three layers
 
@@ -122,6 +123,8 @@ build/probe -r ~/Library/.../Recordings/FILE.ttrec 90 watch ed run 5   # a recor
 build/probe -s ~/Library/.../Saves/NAME.ttsv watch ed run 5   # a saved game, opened as the menus open it
 build/probe -n sud0 show HEG_SuzieTotalski run 3              # the level as NEW GAME starts it (a new game's progress)
 build/probe -f my.probe                                 # words from a file, '#' comments (tests/probecheck.probe)
+PROBE_WATCH="ed 8197" PROBE_FROM=1437 PROBE_EVERY=0.25 build/probe -r FILE.ttrec 1447   # watch while it replays
+build/probe -n cavedoc move BEM_RobotTheEnd 130 -274 152.7 walkto BEM_RobotTheEnd 1 5   # put a perso, walk Ed to it
 ```
 
 Persos are named by id, instance name or family name (from `LEVEL_cast.txt`), or `ed`; `game` watches speech, the

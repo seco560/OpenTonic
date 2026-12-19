@@ -362,6 +362,12 @@ typedef struct tc_ai_sector_order { uint16_t sector; uint8_t kind; tc_vec3 a, b;
 #define TC_AI_MAX_SURFACE_ORDERS 8
 enum { TC_AI_SURFACE_ADD, TC_AI_SURFACE_TO, TC_AI_SURFACE_BY };
 typedef struct tc_ai_surface_order { uint16_t surface; uint8_t kind; float value; int32_t ms; } tc_ai_surface_order;
+/* A script's ActivatePerso / DeactivatePerso (PROC 5 / 6: GAM_Objinit_004199f0 / 00419a10) of a perso not in the cast,
+ * one with no AI of its own: the host turns its collision and drawing on (id > 0) or off (-id). The Special Edition's
+ * cavedoc cage (BEM_AscenseurQuai) turns its hatch plates (BEM_PlaquesAscen) off as it rises through them and on again
+ * as it comes down; until 2026-12-18 they stayed, and Ed riding up met them with his head (the user's 12-17 "fell
+ * through near the top"). */
+#define TC_AI_MAX_ACTIVATION_ORDERS 8
 /* The HUD's text slots (docs/ENGINE.md "The HUD"): the exe's twenty records at DAT_008a36c0 (0x24 each), written by
  * PROC 149-155 and drawn each frame by GAM_00418d70. The host draws them (tc_hud.h). */
 #define TC_AI_HUD_SLOTS 20
@@ -396,6 +402,8 @@ typedef struct tc_ai_globals {
     uint8_t sector_order_count;
     tc_ai_surface_order surface_orders[TC_AI_MAX_SURFACE_ORDERS]; /* this tick's, in order: the host takes them */
     uint8_t surface_order_count;
+    int32_t activation_orders[TC_AI_MAX_ACTIVATION_ORDERS]; /* this tick's, in order: the host takes them */
+    uint8_t activation_order_count;
     const float *surface_z;      /* host-fed: the water surfaces' heights now (FUNC 53), surface_count of them */
     uint16_t surface_count;
     /* The save values (31 i16 at DAT_004ec6d0, GAM_004195f0 / GAM_00419620): FUNC 93 reads one, PROC 143 adds one, PROC
@@ -499,6 +507,8 @@ struct tc_ai_perso {
     uint32_t contacts;           /* TC_AI_CONTACT_* */
     uint32_t report_high;        /* host-fed: the report bits above them (0x10000 | 0x20000: on a perso; COND 37) */
     int32_t standing_on;         /* host-fed: the perso it rides (FUNC 54, Func_GetFather), 0 none */
+    int32_t carried_by;          /* host-fed (the main actor): its carrier, its father in the exe's tree, whatever this
+                                    frame's report (0 none); the cast's walk runs it after that perso (tc_cast_tick) */
     /* PROC 12 / 13 (SPO_SetParent_00483430): the perso it hangs under, 0 none, and where that one was when it was last
      * followed: the host carries this one along (tc_cast.c follow_parents). Ends with PROC 16, or by standing on a perso. */
     int32_t parent;
@@ -577,6 +587,12 @@ struct tc_ai_perso {
     int32_t particle_source;
     bool particle_on;
     uint32_t particle_serial;
+    /* In the ripple table (PROC 291 / 292 Mode291 / 292 with 2: GAM_004142b0 / GAM_00414300; docs/ENGINE.md "Mode291 /
+     * 292"): rings spread on the water round it while its feet are in and its head out. Ed's B63 turns it on at every
+     * level start. The host draws them (tc_viewer_ripples.c); not game state (no script reads it back). */
+    bool ripples;
+    bool afterimage;    /* in the afterimage table (PROC 291 / 292 with 1: GAM_00414980 / 004149c0); tc_viewer draws
+                         * copies of its parts fading behind it (tc_viewer_afterimage) */
     uint64_t hidden_channels;    /* PROC_120 / PROC_121, bit = channel */
     /* Its own light (the Special Edition's MSLight, tc_level.perso_lights; MAID3DVR.EXE 0x4d3b90), asked of the host
      * (the cast keeps the light, tc_cast_actor): PROC 126 / 127 Proc_PersoLightOn / Off its state (the GLI light's +0,
@@ -661,7 +677,13 @@ struct tc_ai_perso {
     int32_t forced_by;           /* diagnostics: the id of the perso whose PROC 237 / 238 last set this one's behaviour */
     const tc_cast_entry *zones_of; /* host-fed (the cast): its ZDD zones for COND 13 (NULL: not modelled) */
     bool zones_follow;           /* ... in its live axes (position, heading: the main actor), not zones_of->zone_inverse */
-    /* Port (host-set: the cast, Special Edition levels; docs/SE.md "Zones and the retail Ed"): its zone tests (COND 13,
+    /* Host-set with zones_of (the cast): the placement zone_inverse was taken at. A perso that has moved or turned since
+     * has its zones where it is now (GAM_ZoneContains_0041f210 takes the zone's live matrix, GAM_ZdxStuff_0041fe60):
+     * the point is carried back by that move before the placement's inverse. */
+    bool zone_placed;
+    tc_vec3 zone_place;
+    float zone_heading;
+    /* Port (host-set: the cast, by tc_cast_rules.main_zone_rise; docs/SE.md "Zones and the retail Ed"): its zone tests (COND 13,
      * 15, PROC 80) take the main actor's origin this much higher. The SE's zones sit for its own Ed's resting height:
      * sud0's lift ZOR_LaDalle starts when his origin is 8-18 mm above the floor he walks on to it, and the retail Ed's
      * rests 7 mm above it. 0: as read. */
@@ -686,7 +708,7 @@ struct tc_ai_perso {
                                     is the scripts' (tc_cast_set_scripts_eye). The player character's reads of its place
                                     (perso_position: FUNC 2, by which Ed's scripts turn the stick) get this one */
     bool keep_off_main;          /* port: this perso's PROC 237 / 238 and dsgvar writes leave the main actor alone (the
-                                    cast, unless allowed: tools/ttre/cast.py MAY_FORCE_MAIN) */
+                                    cast: tools/ttre/cast.py KEPT_OFF_MAIN, tc_cast_rules.keep_off_main) */
     uint32_t forces_blocked;     /* diagnostics: how many times */
 
     /* Diagnostics: use counts of the primitives the interpreter skipped, [kind * TC_AI_UNKNOWN_STRIDE + index]

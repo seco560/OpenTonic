@@ -159,7 +159,8 @@ set, nothing changes:
 - `OPENTONIC_SHOT_HOLD="action@from-to,..."`: tc_view_action numbers held over those seconds (`0@1-10` walks forward);
   one action may be held several times (`11@1-1.1,11@3-3.1`: two presses of Jump; a spoken line waits for one).
 - `OPENTONIC_SHOT_DO="seconds command args; ..."`: things done to the game at those times, as the probe's commands of the
-  same names: `firstperson`, `daylight` (app only: the N key, custom gameplay's next time of day), `place x y z [heading]`, `sight perso [up]` (the look kept on a perso; 0 lets go),
+  same names: `firstperson`, `daylight` (app only: the N key, custom gameplay's next time of day), `lighting` (app only: the L key,
+  not saved), `place x y z [heading]`, `sight perso [up]` (the look kept on a perso; 0 lets go),
   `force perso behaviour`, `setdsg perso k value`, `value k v`. Persos by their id, 0 = Ed (ShotScript.swift). And
   `cam x y z yaw pitch` (degrees): free-fly with the camera there and every sector drawn, so one run can look at many places.
 

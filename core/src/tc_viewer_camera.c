@@ -78,7 +78,7 @@ void tcv_mesh_spheres(tc_viewer *v) {
  * (sprites, water, blended ones: smoke, glass), not one they are told to leave out. */
 static bool sight_draw(const tc_viewer *v, const tc_view_draw *dr) {
     if (dr->mesh < v->perso_first || dr->mesh >= v->ed_first) return false;
-    if (dr->flags & (TC_FLAG_BILLBOARD | TC_FLAG_WATER | TC_FLAG_TRANSPARENT)) return false;
+    if (dr->flags & (TC_FLAG_BILLBOARD | TC_FLAG_WATER | TC_FLAG_TRANSPARENT | TC_FLAG_AFTERIMAGE)) return false;
     if (v->game && tcx_sight_skips(v->game->custom, dr->mesh)) return false;
     return !(dr->mesh >= v->sight_skip_lo && dr->mesh < v->sight_skip_hi);
 }

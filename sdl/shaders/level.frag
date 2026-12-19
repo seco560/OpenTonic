@@ -21,6 +21,7 @@ layout(location = 2) in vec4 vColor;
 layout(location = 3) in vec3 vWorld;
 layout(location = 4) in vec2 vUV2;
 layout(location = 5) in float vAlpha;   // the draw's alpha (a perso's fade; 1 otherwise)
+layout(location = 6) in float vWaterDepth;  // under the water effect: how far below the plane, before the lift; else 0
 
 layout(location = 0) out vec4 outColor;
 
@@ -35,10 +36,18 @@ vec3 shade() {
     return vec3(u.ambient + (1.0 - u.ambient) * l);
 }
 
+// The water effect's tint on the port's earlier look (port_water_tint in Shaders.metal; the original's is in game_light):
+// the default tint added at the original's scale (x 512 / 255), the Special Edition's multiplied.
+vec3 port_water_tint(vec3 l) {
+    if (u.lighting == 0u || vWaterDepth <= 0.0) return l;
+    if (u.skyLight.w > 0.5) return l * mix(vec3(1.0), vec3(0.3, 0.8, 0.2), clamp(vWaterDepth / 2.0, 0.0, 1.0));
+    return max(vec3(0.0), l + vec3(-0.6, -0.3, -0.4) * (512.0 / 255.0) * clamp(vWaterDepth / 7.0, 0.0, 1.0));
+}
+
 // Per-triangle lightmaps (bar, death, ...): the atlas texel replaces the baked vertex light, same scale.
 vec3 light() {
-    if (vUV2.x >= 0.0) return texture(lightmap, vUV2).rgb * u.bakedScale;
-    return shade();
+    if (vUV2.x >= 0.0) return port_water_tint(texture(lightmap, vUV2).rgb * u.bakedScale);
+    return port_water_tint(shade());
 }
 
 // The level's linear fog (visual environment), applied to the displayed colour. By view depth, as the original's

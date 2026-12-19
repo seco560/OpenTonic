@@ -374,6 +374,8 @@ static void add_draw(tc_viewer *v, draw_list *dl, uint32_t mesh, const tc_mat4 *
         d->light_extra = lit->count;
         for (k = 0; k < 3; k++) d->ambient[k] += lit->ambient[k] * d->diffuse[k];
     }
+    if (v->afterimage.keeping) /* a perso in the afterimage: its part as posed now (tc_viewer_afterimage.c) */
+        tcv_afterimage_keep(v, d, lit && v->sector_lit ? (int32_t)(lit - v->sector_lit) : -1);
 }
 
 /* A mesh whole, or with `shown` (NULL: all) the runs of its ranges whose group is shown, each run of consecutive shown
@@ -490,6 +492,7 @@ static const tc_view_draw *build_draws(tc_viewer *v, uint32_t *count, uint32_t *
     float z;
     uint16_t sec, far;
     double prof = TC_PROF_BEGIN();
+    bool copying = tcv_afterimage_begin(v); /* a tick has passed: the afterimage's persos are copied as drawn */
     v->ed_draw_count = 0;
 
     for (i = 0; i < l->mesh_count; i++) {
@@ -550,6 +553,7 @@ static const tc_view_draw *build_draws(tc_viewer *v, uint32_t *count, uint32_t *
         z = water && sec < v->sectors->count ? v->sector_water[sec] : NAN; /* drawn in its sector's pass */
         actor = v->playing && v->game && v->game->has_cast && v->game->use_ai ? tc_cast_actor_of(&v->game->cast, i) : NULL;
         if (!actor && v->spawn_prso && v->spawn_prso[i]) continue;
+        if (!actor && v->playing && v->game && v->game->has_cast && tc_cast_perso_off(&v->game->cast, i)) continue;
         if (!actor && v->game && tcx_perso_pose(v->game->custom, i, &w34)) { /* moved by custom gameplay (a car) */
             float own;
             world = tc_mat4_from34(&w34);
@@ -608,6 +612,7 @@ static const tc_view_draw *build_draws(tc_viewer *v, uint32_t *count, uint32_t *
              * and the transparency to 255, 205 sets the transparency: their fades); wholly see-through: not drawn */
             v->draw_alpha = actor->ai->display_flag8 ? 1 : actor->ai->transparency / 255.0f;
             if (v->draw_alpha <= 0) { v->draw_alpha = 1; continue; }
+            v->afterimage.keeping = copying && actor->ai->afterimage;
             for (ch = 0; ch < nch; ch++) {
                 uint16_t obj = tc_cast_shown_object(&v->game->cast, actor, an, s, ch);
                 tc_mat4 m, model;
@@ -624,6 +629,7 @@ static const tc_view_draw *build_draws(tc_viewer *v, uint32_t *count, uint32_t *
                     if (p->parts[k].channel == c0) add_draw(v, &dl, first + k, &model, 0, p->parts[k].mesh.index_count, z);
                 }
             }
+            v->afterimage.keeping = false;
             v->draw_alpha = 1;
             continue;
         }
@@ -658,6 +664,7 @@ static const tc_view_draw *build_draws(tc_viewer *v, uint32_t *count, uint32_t *
                                                                  : tc_player_model_matrix(&v->game->main.player);
         sec = tc_viewer_main_sector(v);
         v->draw_alpha = ed_alpha;
+        v->afterimage.keeping = copying && ed_ai && ed_ai->afterimage;
         z = water && sec != TC_SECTOR_NONE && sec < v->sectors->count ? v->sector_water[sec] : NAN;
         v->draw_lit = v->sector_lit && sec < v->sectors->count ? &v->sector_lit[sec] : NULL;
         for (ch = 0; ch < nch; ch++) {
@@ -674,8 +681,16 @@ static const tc_view_draw *build_draws(tc_viewer *v, uint32_t *count, uint32_t *
         }
     }
 
+    v->afterimage.keeping = false;
     v->draw_lit = NULL;
     v->draw_alpha = 1;
+    for (i = 0; v->afterimage.started && i < TC_AFTERIMAGE_POOL; i++) { /* the copies left behind, fading */
+        tc_view_draw copy;
+        if (!tcv_afterimage_draw(v, i, v->game->tick_time / TC_ED_AI_TICK, &copy)) continue;
+        if (!reserve(&v->blended, &v->blended_cap, dl.blended_count + 1)) break;
+        v->blended[dl.blended_count++] = copy;
+        v->afterimage.drawn++;
+    }
     TC_PROF_END(TC_PZ_DRAW_PERSOS, prof);
     *opaque_count = dl.count;
     prof = TC_PROF_BEGIN();
